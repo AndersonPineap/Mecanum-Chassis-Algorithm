@@ -1,52 +1,13 @@
 #pragma once
 
-#include <array>
-#include <charconv>
+#include "chassis_protocol.hpp"
 #include <cstdint>
 #include <limits>
 #include <string_view>
 
 namespace wireless {
 
-constexpr std::size_t maxLineLength = 63;
-
-class LineBuffer {
-public:
-    template<class Callback>
-    void feed(const void* bytes, std::size_t size, Callback onLine)
-    {
-        const auto* data = static_cast<const char*>(bytes);
-        for (std::size_t i = 0; i < size; ++i) {
-            const char byte = data[i];
-            if (byte == '\n') {
-                if (!discard_) {
-                    if (used_ && line_[used_ - 1] == '\r') {
-                        --used_;
-                    }
-                    if (used_) {
-                        onLine(std::string_view(line_.data(), used_));
-                    }
-                }
-                reset();
-            } else if (used_ == line_.size() || byte == '\0') {
-                discard_ = true;
-            } else if (!discard_) {
-                line_[used_++] = byte;
-            }
-        }
-    }
-
-    void reset()
-    {
-        used_ = 0;
-        discard_ = false;
-    }
-
-private:
-    std::array<char, maxLineLength> line_{};
-    std::size_t used_ = 0;
-    bool discard_ = false;
-};
+using chassis::LineBuffer;
 
 struct Ping {
     uint32_t id = 0;
@@ -55,12 +16,7 @@ struct Ping {
 
 inline bool parseId(std::string_view text, uint32_t max, uint32_t& id)
 {
-    if (text.empty()) {
-        return false;
-    }
-    const char* const end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, id);
-    return result.ec == std::errc{} && result.ptr == end && id <= max;
+    return chassis::parseInteger(text, id) && id <= max;
 }
 
 inline bool parsePing(std::string_view line, Ping& ping)

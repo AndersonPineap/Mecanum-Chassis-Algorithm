@@ -1,10 +1,12 @@
 #include "wifi_link.hpp"
 #include "bridge.hpp"
 #include "bridge_protocol.hpp"
+#include "dashboard.hpp"
 
 #include <atomic>
 #include <cerrno>
 #include <cstring>
+#include <cstdio>
 
 #include "bootloader_random.h"
 #include "esp_check.h"
@@ -36,6 +38,7 @@ QueueHandle_t tcpReplies;
 void onStationDisconnected(void*, esp_event_base_t, int32_t, void*)
 {
     activeSession = 0;
+    submitJog({});
 }
 
 void loadPassword(char (&password)[25])
@@ -195,6 +198,9 @@ void startWifi(const char* networkName)
     ESP_ERROR_CHECK(esp_netif_get_ip_info(netif, &ip));
     ESP_LOGI(tag, "SSID: %s | password: %s | TCP: " IPSTR ":%u",
              networkName, password, IP2STR(&ip.ip), port);
+    char address[16];
+    std::snprintf(address, sizeof(address), IPSTR, IP2STR(&ip.ip));
+    startDashboard(address);
 
     tcpReplies = xQueueCreate(12, sizeof(TcpReply));
     ESP_ERROR_CHECK(tcpReplies ? ESP_OK : ESP_ERR_NO_MEM);
