@@ -128,7 +128,9 @@ function renderStatus(state) {
     if (wheels[i].dataset.spin !== spin) wheels[i].dataset.spin = spin;
     wheels[i].style.setProperty('--spin-period', (1.6 - Math.min(Math.abs(value), 20) * .067) + 's');
   }
-  state.servo.forEach((width, i) => { get('servo' + i).textContent = width + ' µs'; });
+  state.servo.forEach((width, i) => {
+    get('servo' + i).textContent = width + ' µs · ' + (width / 200).toFixed(2) + '%';
+  });
   sample(state.motor);
 }
 
