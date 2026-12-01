@@ -1,0 +1,7 @@
+build
+mx.scratch
+!.settings
+/ESP32_C3/sdkconfig
+/ESP32_C3/sdkconfig.old
+/ESP32_C3/managed_components/
+/ESP32_C3/.vscode/
