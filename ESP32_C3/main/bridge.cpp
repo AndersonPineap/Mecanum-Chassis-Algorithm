@@ -2,6 +2,8 @@
 #include "bridge_protocol.hpp"
 
 #include <cinttypes>
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 
@@ -27,17 +29,44 @@ struct Request {
 QueueHandle_t requests;
 QueueHandle_t jogs;
 QueueHandle_t dashboardStates;
+std::array<SerialEntry, 80> serialJournal{};
+uint32_t serialNewest = 0;
+std::size_t serialCount = 0;
+portMUX_TYPE serialLock = portMUX_INITIALIZER_UNLOCKED;
 
 struct TimedJog {
     chassis::Jog jog;
     TickType_t received;
 };
 
+void journal(char direction, const char* data, std::size_t size)
+{
+    while (size > 0) {
+        SerialEntry entry{};
+        entry.ms = static_cast<uint32_t>(xTaskGetTickCount()) * portTICK_PERIOD_MS;
+        entry.direction = direction;
+        entry.size = std::min(size, sizeof(entry.bytes));
+        std::memcpy(entry.bytes, data, entry.size);
+        portENTER_CRITICAL(&serialLock);
+        if (serialNewest == UINT32_MAX) {
+            serialNewest = 0;
+            serialCount = 0;
+        }
+        entry.id = ++serialNewest;
+        serialJournal[(entry.id - 1) % serialJournal.size()] = entry;
+        serialCount = std::min(serialCount + 1, serialJournal.size());
+        portEXIT_CRITICAL(&serialLock);
+        size -= entry.size;
+        data += entry.size;
+    }
+}
+
 bool sendFrame(DashboardState& state, const char* frame, int size)
 {
     const int written = uart_write_bytes(stmPort, frame, size);
     if (written > 0) {
         state.txBytes += written;
+        journal('T', frame, written);
     }
     if (written != size) {
         return false;
@@ -49,8 +78,12 @@ bool sendFrame(DashboardState& state, const char* frame, int size)
 
 bool isCurrent(Peer peer)
 {
-    return peer.link == Link::ble ? isBlePeerCurrent(peer.session)
-                                  : isTcpPeerCurrent(peer.session);
+    switch (peer.link) {
+    case Link::ble: return isBlePeerCurrent(peer.session);
+    case Link::tcp: return isTcpPeerCurrent(peer.session);
+    case Link::web: return true;
+    }
+    return false;
 }
 
 template<class... Args>
@@ -67,8 +100,10 @@ void respond(Peer peer, const char* format, Args... args)
     reply.size = static_cast<std::size_t>(size);
     if (peer.link == Link::ble) {
         sendBleReply(peer.session, reply);
-    } else {
+    } else if (peer.link == Link::tcp) {
         sendTcpReply(peer.session, reply);
+    } else {
+        journal('I', reply.data, reply.size);
     }
 }
 
@@ -87,6 +122,7 @@ void bridgeTask(void*)
         const int count = uart_read_bytes(stmPort, uartBytes, sizeof(uartBytes), 0);
         if (count > 0) {
             state.rxBytes += count;
+            journal('R', uartBytes, count);
             uartLines.feed(uartBytes, count, [&](std::string_view line) {
                 chassis::Telemetry telemetry;
                 if (chassis::parseTelemetry(line, telemetry)) {
@@ -194,6 +230,23 @@ DashboardState dashboardState()
     DashboardState state{};
     xQueuePeek(dashboardStates, &state, 0);
     return state;
+}
+
+void copySerialPage(uint32_t after, SerialPage& page)
+{
+    portENTER_CRITICAL(&serialLock);
+    if (after > serialNewest) {
+        after = 0;
+    }
+    const uint32_t oldest = serialNewest - serialCount;
+    const uint32_t cursor = std::max(after, oldest);
+    page.skipped = after == 0 ? 0 : cursor - after;
+    page.count = std::min<std::size_t>(serialNewest - cursor, serialPageSize);
+    page.more = serialNewest - cursor > page.count;
+    for (std::size_t i = 0; i < page.count; ++i) {
+        page.entries[i] = serialJournal[(cursor + i) % serialJournal.size()];
+    }
+    portEXIT_CRITICAL(&serialLock);
 }
 
 void submitJog(chassis::Jog jog)

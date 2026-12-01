@@ -1,242 +1,149 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>麦轮底盘调试台</title>
-<style>
-:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color:#edf5ff;background:#0d1520;--line:#294052;--muted:#a9bacb;--accent:#73dfc0}
-*{box-sizing:border-box}
-body{margin:0}
-main{width:min(1180px,100% - 2rem);margin:2rem auto}
-h1,h2,p{margin:0}
-h1{font-size:clamp(1.65rem,4vw,2.35rem);letter-spacing:.02em}
-h2{font-size:1.12rem}
-header{display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:1.2rem}
-#link{border:1px solid var(--line);padding:.5rem .8rem;border-radius:99px;color:#f4c086;background:#172334}
-#link[data-online="true"]{color:var(--accent)}
-.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:1rem}
-.panel{background:#132030;border:1px solid var(--line);border-radius:14px;padding:1.15rem}
-.sub{color:var(--muted);font-size:.91rem;line-height:1.5;margin:.45rem 0 .85rem}
-.full{grid-column:1/-1}
-.pwm{display:grid;grid-template-columns:5rem 1fr 5rem;align-items:center;gap:.6rem;margin:.7rem 0}
-.track{height:.45rem;background:#293b4b;border-radius:99px;overflow:hidden}
-.fill{height:100%;width:0;background:var(--accent)}
-.value{text-align:right;font-variant-numeric:tabular-nums}
-.divider{border-top:1px solid var(--line);margin:1rem 0}
-.arm{display:flex;align-items:center;gap:.55rem;font-size:.95rem}
-input[type=checkbox]{accent-color:var(--accent);width:1rem;height:1rem}
-.slider{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.6rem;margin:.9rem 0}
-input[type=range]{width:100%;accent-color:var(--accent)}
-.buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45rem}
-.wheels{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:.55rem}
-button{min-height:44px;font:inherit;font-size:.9rem;background:#1b3043;color:#edf5ff;border:1px solid #3d586f;border-radius:8px;padding:.35rem;touch-action:none}
-button:disabled{opacity:.4}
-button[data-held="true"]{background:#18584f;border-color:var(--accent)}
-#stop{background:#662e3d;border-color:#df8193;font-weight:700}
-button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.counters{display:flex;gap:1.5rem;flex-wrap:wrap;margin:.8rem 0}
-dl{margin:.5rem 0 0;display:grid;grid-template-columns:5rem minmax(0,1fr);gap:.5rem;font-size:.94rem}
-dd{margin:0;font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
-dt{color:var(--muted)}
-.scroll{overflow:auto;margin-top:.5rem}
-table{border-collapse:collapse;width:100%;text-align:left;font-size:.92rem}
-th,td{border-bottom:1px solid var(--line);padding:.55rem .4rem}
-th{color:var(--muted);font-weight:600}
-#motionMessage{min-height:1.45rem;margin-bottom:0}
-@media(max-width:740px){main{margin:1rem auto}.grid{grid-template-columns:minmax(0,1fr)}.full{grid-column:auto}}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>麦轮底盘调试台</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
 </head>
 <body>
-<main>
-  <header><h1>麦轮底盘调试台</h1><output id="link" aria-live="polite">等待 STM32 遥测</output></header>
-  <div class="grid">
-    <section class="panel" aria-labelledby="pwmTitle">
-      <h2 id="pwmTitle">实时 PWM</h2>
-      <p class="sub">TIM1 · 20 kHz · <span id="standby">STBY —</span></p>
-      <div class="pwm" data-motor="0"><span>左前 LF</span><div class="track"><div class="fill"></div></div><span class="value">—</span></div>
-      <div class="pwm" data-motor="1"><span>右前 RF</span><div class="track"><div class="fill"></div></div><span class="value">—</span></div>
-      <div class="pwm" data-motor="2"><span>左后 LB</span><div class="track"><div class="fill"></div></div><span class="value">—</span></div>
-      <div class="pwm" data-motor="3"><span>右后 RB</span><div class="track"><div class="fill"></div></div><span class="value">—</span></div>
-      <div class="divider"></div>
-      <h2>舵机 PWM</h2>
-      <p class="sub">TIM8 · 50 Hz · 比较值 · 舵机输出未启动</p>
-      <dl><dt>CH1</dt><dd id="servo0">—</dd><dt>CH2</dt><dd id="servo1">—</dd><dt>CH3</dt><dd id="servo2">—</dd></dl>
-    </section>
-    <section class="panel" aria-labelledby="motionTitle">
-      <h2 id="motionTitle">底盘点动</h2>
-      <p class="sub">架空车轮后启用。按住移动，松开停车。</p>
-      <label class="arm"><input id="arm" type="checkbox" disabled>启用点动</label>
-      <label class="slider" for="duty">PWM 占空比 <input id="duty" type="range" min="1" max="20" value="10"><output id="dutyValue">10%</output></label>
-      <div class="buttons">
-        <button type="button" data-jog="Q" disabled>左旋</button><button type="button" data-jog="F" disabled>前进</button><button type="button" data-jog="E" disabled>右旋</button>
-        <button type="button" data-jog="L" disabled>左移</button><button id="stop" type="button">停车</button><button type="button" data-jog="R" disabled>右移</button>
-        <span></span><button type="button" data-jog="B" disabled>后退</button><span></span>
+<header class="appbar">
+  <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true">M</span> Mecanum</a>
+  <nav aria-label="调试台导航">
+    <a href="#overview">底盘</a><a href="#pwm">PWM</a><a href="#serial">串口</a><a href="#pins">引脚</a>
+  </nav>
+  <output class="chip link" id="link" data-state="waiting" aria-live="polite">
+    <span class="dot"></span><span id="linkText">等待遥测</span>
+  </output>
+</header>
+
+<main id="overview">
+  <div class="page-heading">
+    <div><h1>麦轮底盘调试台</h1><p>监看四轮状态、PWM 遥测和驱动串口。</p></div>
+    <span class="chip" id="standby">STBY —</span>
+  </div>
+
+  <div class="dashboard">
+    <section class="card wheels-card" aria-labelledby="wheelTitle">
+      <div class="section-head"><div><h2 id="wheelTitle">麦轮底盘</h2><p>俯视示意 · 滚子随电机 PWM 动画</p></div></div>
+      <div class="scene" role="img" aria-label="底盘俯视图，四角麦轮滚子交错排列">
+        <div class="scene-front"><i></i>车头</div>
+        <div class="scene-center" aria-hidden="true"></div>
+        <div class="chassis-body" aria-hidden="true"><b></b><span></span><b></b></div>
+        <div class="wheel lf" data-wheel="0" aria-hidden="true"><span class="roller"></span><span class="wheel-label">LF</span></div>
+        <div class="wheel rf" data-wheel="1" aria-hidden="true"><span class="roller"></span><span class="wheel-label">RF</span></div>
+        <div class="wheel lb" data-wheel="2" aria-hidden="true"><span class="roller"></span><span class="wheel-label">LB</span></div>
+        <div class="wheel rb" data-wheel="3" aria-hidden="true"><span class="roller"></span><span class="wheel-label">RB</span></div>
+        <output id="sceneState">等待 PWM 遥测</output>
       </div>
-      <div class="buttons wheels" aria-label="单轮点动">
+      <div class="motor-readouts" aria-label="四轮实时占空比">
+        <div class="motor lf" data-motor="0"><span>左前</span><strong>—</strong></div>
+        <div class="motor rf" data-motor="1"><span>右前</span><strong>—</strong></div>
+        <div class="motor lb" data-motor="2"><span>左后</span><strong>—</strong></div>
+        <div class="motor rb" data-motor="3"><span>右后</span><strong>—</strong></div>
+      </div>
+    </section>
+
+    <section class="card trend-card" id="pwm" aria-labelledby="pwmTitle">
+      <div class="section-head">
+        <div><h2 id="pwmTitle">PWM 实时曲线</h2><p>TIM1 · 20 kHz · 带方向的占空比</p></div>
+        <div class="segment" id="chartRange" aria-label="曲线时间窗口">
+          <button type="button" data-range="10" aria-pressed="false">10s</button>
+          <button type="button" data-range="30" aria-pressed="true">30s</button>
+          <button type="button" data-range="60" aria-pressed="false">60s</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="pwmChart" role="img" aria-label="四路电机占空比随时间变化的曲线"></canvas>
+        <p id="chartEmpty">等待 STM32 遥测</p>
+      </div>
+      <div class="legend" id="legend" aria-label="显示或隐藏各路曲线">
+        <button type="button" class="lf" data-series="0" aria-pressed="true"><i></i>LF</button>
+        <button type="button" class="rf" data-series="1" aria-pressed="true"><i></i>RF</button>
+        <button type="button" class="lb" data-series="2" aria-pressed="true"><i></i>LB</button>
+        <button type="button" class="rb" data-series="3" aria-pressed="true"><i></i>RB</button>
+      </div>
+      <div class="servo-readouts">
+        <p>TIM8 · 50 Hz · 舵机输出未启动</p>
+        <div><span>CH1</span><strong id="servo0">—</strong></div>
+        <div><span>CH2</span><strong id="servo1">—</strong></div>
+        <div><span>CH3</span><strong id="servo2">—</strong></div>
+      </div>
+    </section>
+
+    <section class="card motion-card" aria-labelledby="motionTitle">
+      <div class="section-head"><div><h2 id="motionTitle">底盘点动</h2><p>架空车轮后启用，按住移动，松开停车。</p></div></div>
+      <label class="arm"><input id="arm" type="checkbox" role="switch" disabled><span>启用点动</span></label>
+      <label class="slider" for="duty"><span>PWM 占空比</span><output id="dutyValue" for="duty">10%</output>
+        <input id="duty" type="range" min="1" max="20" value="10">
+      </label>
+      <div class="jog-grid">
+        <button type="button" data-jog="Q" disabled><i aria-hidden="true" class="turn left"></i>左旋</button>
+        <button type="button" data-jog="F" disabled><i aria-hidden="true" class="dir up"></i>前进</button>
+        <button type="button" data-jog="E" disabled><i aria-hidden="true" class="turn"></i>右旋</button>
+        <button type="button" data-jog="L" disabled><i aria-hidden="true" class="dir left"></i>左移</button>
+        <button id="stop" type="button"><i aria-hidden="true"></i>停车</button>
+        <button type="button" data-jog="R" disabled><i aria-hidden="true" class="dir right"></i>右移</button>
+        <button type="button" data-jog="B" disabled><i aria-hidden="true" class="dir down"></i>后退</button>
+      </div>
+      <div class="wheel-jogs" aria-label="单轮点动">
         <button type="button" data-jog="1" disabled>左前轮</button><button type="button" data-jog="2" disabled>右前轮</button>
         <button type="button" data-jog="3" disabled>左后轮</button><button type="button" data-jog="4" disabled>右后轮</button>
       </div>
-      <p id="motionMessage" class="sub" aria-live="polite"></p>
+      <p id="motionMessage" class="sub-status" aria-live="polite"></p>
     </section>
-    <section class="panel" aria-labelledby="uartTitle">
-      <h2 id="uartTitle">串口收发</h2>
-      <p class="sub">ESP32-C3 UART1 ↔ STM32 USART2 · 115200 8N1</p>
-      <div class="counters"><span>RX <strong id="rx">—</strong> B</span><span>TX <strong id="tx">—</strong> B</span></div>
-      <dl><dt>最近接收</dt><dd id="lastRx">—</dd><dt>最近发送</dt><dd id="lastTx">—</dd></dl>
+
+    <section class="card serial-card" id="serial" aria-labelledby="serialTitle">
+      <div class="section-head serial-head">
+        <div><h2 id="serialTitle">串口监视器</h2><p>ESP32-C3 UART1 ↔ STM32 USART2 · 115200 8N1 · 无流控</p></div>
+        <div class="counters"><span class="chip rx">RX <strong id="rx">—</strong> B</span><span class="chip tx">TX <strong id="tx">—</strong> B</span></div>
+      </div>
+      <div class="serial-toolbar" aria-label="串口显示设置">
+        <div class="segment" id="serialMode" aria-label="显示编码">
+          <button type="button" data-mode="ascii" aria-pressed="true">ASCII</button>
+          <button type="button" data-mode="hex" aria-pressed="false">HEX</button>
+        </div>
+        <label class="select-label">方向 <select id="serialFilter"><option value="">全部</option><option value="R">RX</option><option value="T">TX</option><option value="I">系统</option></select></label>
+        <div class="serial-actions">
+          <button type="button" class="outline" id="serialPause" aria-pressed="false">暂停</button>
+          <button type="button" class="outline" id="serialClear">清屏</button>
+          <button type="button" class="outline" id="serialExport" disabled>导出</button>
+        </div>
+      </div>
+      <div id="serialOutput" class="terminal" aria-label="串口日志" tabindex="0">
+        <p class="terminal-empty">等待串口数据…</p>
+      </div>
+      <div class="serial-footer">
+        <p id="serialState">时间戳从 ESP 启动起计。</p>
+        <form id="pingForm">
+          <label for="ping">诊断指令</label>
+          <input id="ping" type="text" value="PING,42" maxlength="9" autocomplete="off" spellcheck="false" aria-describedby="pingHint">
+          <button id="pingSend" class="filled" type="submit">发送</button>
+          <p id="pingHint">支持 PING,0–9999，车端应答可在日志中查看。</p>
+          <p id="pingMessage" class="sub-status" aria-live="polite"></p>
+        </form>
+      </div>
     </section>
-    <section class="panel" aria-labelledby="pinsTitle">
-      <h2 id="pinsTitle">引脚配置</h2>
-      <div class="scroll"><table>
-        <thead><tr><th scope="col">功能</th><th scope="col">STM32 / ESP32-C3 引脚</th></tr></thead>
+
+    <section class="card pins-card" id="pins" aria-labelledby="pinsTitle">
+      <div class="section-head"><div><h2 id="pinsTitle">引脚配置</h2><p>STM32F407VET6 · CubeMX</p></div></div>
+      <table>
+        <thead><tr><th scope="col">外设</th><th scope="col">引脚</th></tr></thead>
         <tbody>
-          <tr><td>电机 PWM / 方向</td><td>PA8–PA11 / PD0–PD7</td></tr>
-          <tr><td>驱动待机</td><td>PD8 · STBY</td></tr>
-          <tr><td>四轮编码器</td><td>PA15/PB3 · PB4/PB5 · PB6/PB7 · PA0/PA1</td></tr>
+          <tr><td>电机 PWM</td><td>PA8–PA11</td></tr>
+          <tr><td>方向 / STBY</td><td>PD0–PD7 / PD8</td></tr>
+          <tr><td>四轮编码器</td><td>PA15/PB3 · PB4/PB5<br>PB6/PB7 · PA0/PA1</td></tr>
           <tr><td>舵机</td><td>PC6–PC8</td></tr>
-          <tr><td>ESP32-C3 串口</td><td>PA2 → GPIO20 · PA3 ← GPIO21</td></tr>
+          <tr><td>ESP32-C3</td><td>PA2 → GPIO20<br>PA3 ← GPIO21</td></tr>
           <tr><td>HC-05 / CH340</td><td>PC10/PC11 · PB10/PB11</td></tr>
           <tr><td>I²C / IMU 中断</td><td>PB8/PB9 · PC1</td></tr>
           <tr><td>SWD / HSE</td><td>PA13/PA14 · PH0/PH1</td></tr>
         </tbody>
-      </table></div>
+      </table>
     </section>
   </div>
 </main>
-<script>
-const get = id => document.getElementById(id);
-const arm = get('arm');
-const duty = get('duty');
-const buttons = [...document.querySelectorAll('[data-jog]')];
-let online = false;
-let lastStatus = 0;
-let held = null;
-let stopPending = false;
-let sending = false;
-
-function updateControls() {
-  arm.disabled = !online;
-  buttons.forEach(button => button.disabled = !online || !arm.checked);
-}
-
-function release() {
-  if (!held) return;
-  delete held.dataset.held;
-  held = null;
-  stopPending = true;
-  void sendMotion();
-}
-
-function disarm() {
-  arm.checked = false;
-  release();
-  updateControls();
-}
-
-function setOnline(value, reason) {
-  online = value;
-  const link = get('link');
-  link.dataset.online = value;
-  link.textContent = value ? 'STM32 在线' : reason;
-  if (!value) {
-    disarm();
-    get('standby').textContent = 'STBY —';
-    document.querySelectorAll('[data-motor]').forEach(row => {
-      row.querySelector('.value').textContent = '—';
-      row.querySelector('.fill').style.width = '0';
-    });
-    for (let i = 0; i < 3; i++) get('servo' + i).textContent = '—';
-  }
-  updateControls();
-}
-
-async function sendMotion() {
-  if (sending || (!stopPending && !held)) return;
-  const stop = stopPending;
-  const body = stop ? 'J,S,0' : 'J,' + held.dataset.jog + ',' + duty.value;
-  stopPending = false;
-  sending = true;
-  try {
-    const response = await fetch('/api/motion', {
-      method:'POST', headers:{'X-Mecanum-Control':'1'}, body,
-      signal:AbortSignal.timeout(240), keepalive:stop
-    });
-    if (!response.ok) throw Error(response.status);
-    get('motionMessage').textContent = stop ? '已发送停车指令' : '正在发送点动指令';
-  } catch {
-    disarm();
-    get('motionMessage').textContent = '指令发送失败，STM32 将按超时条件停车';
-  } finally {
-    sending = false;
-    if (stopPending) void sendMotion();
-  }
-}
-
-function press(button) {
-  if (!arm.checked || !online || held) return;
-  held = button;
-  button.dataset.held = 'true';
-  void sendMotion();
-}
-
-buttons.forEach(button => {
-  button.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || held) return;
-    button.setPointerCapture(e.pointerId);
-    press(button);
-  });
-  ['pointerup','pointercancel','lostpointercapture','blur'].forEach(event =>
-    button.addEventListener(event, () => { if (held === button) release(); }));
-  button.addEventListener('keydown', e => {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
-    e.preventDefault();
-    if (!e.repeat) press(button);
-  });
-  button.addEventListener('keyup', e => {
-    if ((e.key === ' ' || e.key === 'Enter') && held === button) release();
-  });
-});
-arm.addEventListener('change', () => { if (!arm.checked) release(); updateControls(); });
-duty.addEventListener('input', () => { get('dutyValue').textContent = duty.value + '%'; });
-get('stop').addEventListener('click', () => { disarm(); stopPending = true; void sendMotion(); });
-window.addEventListener('blur', disarm);
-window.addEventListener('pagehide', disarm);
-document.addEventListener('visibilitychange', () => { if (document.hidden) disarm(); });
-setInterval(() => {
-  if (online && Date.now() - lastStatus > 850) setOnline(false, '遥测已超时');
-  void sendMotion();
-}, 90);
-
-async function poll() {
-  try {
-    const response = await fetch('/api/status', {
-      cache:'no-store', signal:AbortSignal.timeout(550)
-    });
-    if (!response.ok) throw Error(response.status);
-    const s = await response.json();
-    lastStatus = Date.now();
-    setOnline(s.online, 'ESP32-C3 在线 · 等待 STM32 遥测');
-    for (const id of ['rx','tx','lastRx','lastTx']) get(id).textContent = s[id] === '' ? '—' : s[id];
-    if (s.online) {
-      get('standby').textContent = 'STBY ' + (s.stby ? '已使能' : '待机');
-      document.querySelectorAll('[data-motor]').forEach(row => {
-        const value = s.motor[row.dataset.motor];
-        row.querySelector('.value').textContent = (value > 0 ? '+' : '') + value + '%';
-        row.querySelector('.fill').style.width = Math.abs(value) + '%';
-      });
-      s.servo.forEach((width, i) => {
-        get('servo' + i).textContent = width + ' µs · ' + (width / 200).toFixed(2) + '%';
-      });
-    }
-  } catch {
-    setOnline(false, 'ESP32-C3 连接中断');
-    for (const id of ['rx','tx','lastRx','lastTx']) get(id).textContent = '—';
-  } finally {
-    setTimeout(poll, 250);
-  }
-}
-void poll();
-</script>
 </body>
 </html>

@@ -3,11 +3,12 @@
 #include "chassis_protocol.hpp"
 
 #include <cstdint>
+#include <cstddef>
 #include <string_view>
 
 namespace wireless {
 
-enum class Link : uint8_t { ble, tcp };
+enum class Link : uint8_t { ble, tcp, web };
 
 struct Peer {
     Link link;
@@ -28,9 +29,26 @@ struct DashboardState {
     char lastTx[32]{};
 };
 
+struct SerialEntry {
+    uint32_t id;
+    uint32_t ms;
+    char direction;
+    uint8_t size;
+    uint8_t bytes[48];
+};
+
+constexpr std::size_t serialPageSize = 12;
+struct SerialPage {
+    SerialEntry entries[serialPageSize];
+    std::size_t count = 0;
+    uint32_t skipped = 0;
+    bool more = false;
+};
+
 void startBridge();
 bool submitLine(Peer peer, std::string_view line);
 DashboardState dashboardState();
+void copySerialPage(uint32_t after, SerialPage& page);
 void submitJog(chassis::Jog jog);
 
 bool isBlePeerCurrent(uint32_t session);
