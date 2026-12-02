@@ -1,0 +1,222 @@
+#include "chassis_app.h"
+#include "check.hpp"
+#include "tim.h"
+#include "usart.h"
+
+#include <string>
+#include <string_view>
+
+TIM_HandleTypeDef htim1{8399}, htim2{0xffffffff}, htim3{65535}, htim4{65535},
+                   htim5{0xffffffff}, htim8{19999};
+GPIO_TypeDef directionPort, standbyPort;
+UART_HandleTypeDef huart2;
+
+namespace {
+
+uint32_t tick = 1000;
+uint8_t* rxData = nullptr;
+const uint8_t* txData = nullptr;
+uint16_t txSize = 0;
+unsigned startedPwm = 0;
+unsigned startedEncoders = 0;
+bool failPwm = false;
+bool failEncoder = false;
+bool failNextTx = false;
+unsigned driverEnables = 0;
+
+void runAt(uint32_t now)
+{
+    tick = now;
+    ChassisApp_Run();
+}
+
+void feed(std::string_view data)
+{
+    for (const unsigned char byte : data) {
+        CHECK(rxData);
+        *rxData = byte;
+        rxData = nullptr;
+        HAL_UART_RxCpltCallback(&huart2);
+    }
+}
+
+std::string_view transmitting()
+{
+    CHECK(txData);
+    return {reinterpret_cast<const char*>(txData), txSize};
+}
+
+void completeTx()
+{
+    CHECK(txData);
+    txData = nullptr;
+    HAL_UART_TxCpltCallback(&huart2);
+}
+
+void checkStopped()
+{
+    CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_RESET);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{});
+    CHECK(directionPort.pins == 0);
+}
+
+void checkApplication()
+{
+    using namespace std::string_view_literals;
+
+    feed("J,L,12\r\n");
+    runAt(1000);
+    CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{1008, 1008, 1008, 1008});
+    CHECK(directionPort.pins == (LF2_Pin | RF1_Pin | LB1_Pin | RB2_Pin));
+
+    runAt(1180);
+    htim2.counter = 2;
+    htim3.counter = 65534;
+    htim4.counter = 3;
+    htim5.counter = 0xffffffff;
+    runAt(1200);
+    CHECK(transmitting() == "S,1,-12,12,12,-12,0,0,0\nE,CPS,100,-100,150,-50\n");
+
+    // The existing status buffer is still in use while RX accepts probes and malformed commands.
+    feed("PING,4294967295\nPING,7\nJ,F,25\nJ,B,12\0tail\n"sv);
+    runAt(1349);
+    CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET);
+    runAt(1350);
+    checkStopped();
+    CHECK(transmitting() == "S,1,-12,12,12,-12,0,0,0\nE,CPS,100,-100,150,-50\n");
+    completeTx();
+    failNextTx = true;
+    runAt(1350);
+    CHECK(!txData);
+    runAt(1350);
+    CHECK(transmitting() == "PONG,4294967295,STM\n");
+    completeTx();
+    runAt(1350);
+    CHECK(transmitting() == "PONG,7,STM\n");
+    completeTx();
+
+    feed("J,2,20\n");
+    runAt(1351);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{0, 1680, 0, 0});
+    feed("J,S,0\n");
+    runAt(1352);
+    checkStopped();
+
+    feed("J,F,4\nJ,");
+    runAt(1353);
+    CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET);
+    rxData = nullptr;
+    HAL_UART_ErrorCallback(&huart2);
+    feed("F,10\nJ,F,8\n");
+    runAt(1354);
+    checkStopped();
+    feed("\nJ,3,5\n");
+    runAt(1355);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{0, 0, 420, 0});
+    feed(std::string(128, 'x'));
+    runAt(1356);
+    checkStopped();
+
+    // An old complete command must not re-enable the driver if the main loop was delayed.
+    const auto previousEnables = driverEnables;
+    feed("\nJ,F,8\n");
+    runAt(1706);
+    checkStopped();
+    CHECK(driverEnables == previousEnables);
+    CHECK(transmitting() == "S,0,0,0,0,0,0,0,0\nE,CPS,NA,NA,NA,NA\n");
+    completeTx();
+
+    htim2.counter += 5;
+    runAt(1726);
+    runAt(1906);
+    CHECK(transmitting() == "S,0,0,0,0,0,0,0,0\nE,CPS,0,0,0,0\n");
+    completeTx();
+}
+
+} // namespace
+
+HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef* timer, uint32_t channel)
+{
+    CHECK(timer == &htim1 && channel == 4 * startedPwm);
+    CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_RESET);
+    ++startedPwm;
+    return failPwm && channel == TIM_CHANNEL_2 ? HAL_ERROR : HAL_OK;
+}
+
+HAL_StatusTypeDef HAL_TIM_Encoder_Start(TIM_HandleTypeDef* timer, uint32_t channel)
+{
+    const std::array<TIM_HandleTypeDef*, 4> timers{&htim2, &htim3, &htim4, &htim5};
+    CHECK(channel == TIM_CHANNEL_ALL && startedEncoders < timers.size());
+    CHECK(timer == timers[startedEncoders]);
+    ++startedEncoders;
+    return failEncoder && timer == &htim3 ? HAL_ERROR : HAL_OK;
+}
+
+void HAL_GPIO_WritePin(GPIO_TypeDef* port, uint16_t pin, GPIO_PinState value)
+{
+    if (value == GPIO_PIN_SET) {
+        if (port == STBY_GPIO_Port && pin == STBY_Pin) {
+            ++driverEnables;
+        }
+        port->pins |= pin;
+    } else {
+        port->pins &= ~pin;
+    }
+}
+
+GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef* port, uint16_t pin)
+{
+    return port->pins & pin ? GPIO_PIN_SET : GPIO_PIN_RESET;
+}
+
+uint32_t HAL_GetTick() { return tick; }
+
+HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef* uart, uint8_t* data, uint16_t size)
+{
+    CHECK(uart == &huart2 && size == 1);
+    if (rxData) {
+        return HAL_BUSY;
+    }
+    rxData = data;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef* uart, const uint8_t* data, uint16_t size)
+{
+    CHECK(uart == &huart2 && size > 0);
+    CHECK(!txData);
+    if (failNextTx) {
+        failNextTx = false;
+        return HAL_BUSY;
+    }
+    txData = data;
+    txSize = size;
+    return HAL_OK;
+}
+
+int main(int argc, char** argv)
+{
+    const std::string_view scenario = argc == 2 ? argv[1] : "";
+    failPwm = scenario == "pwm-failure";
+    failEncoder = scenario == "encoder-failure";
+    standbyPort.pins = STBY_Pin;
+    htim1.compare.fill(111);
+    ChassisApp_Init();
+    CHECK(startedPwm == 4 && startedEncoders == 4);
+    checkStopped();
+
+    if (failPwm) {
+        feed("J,F,10\n");
+        runAt(1010);
+        checkStopped();
+        CHECK(driverEnables == 0);
+    } else if (failEncoder) {
+        feed("J,F,10\n");
+        runAt(1200);
+        CHECK(transmitting() == "S,1,10,10,10,10,0,0,0\nE,CPS,0,NA,0,0\n");
+        completeTx();
+    } else {
+        checkApplication();
+    }
+}

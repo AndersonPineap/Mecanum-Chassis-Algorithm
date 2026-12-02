@@ -1,4 +1,5 @@
 #include "chassis_app.h"
+#include "chassis_control.hpp"
 #include "chassis_protocol.hpp"
 #include "tim.h"
 #include "usart.h"
@@ -13,43 +14,58 @@ struct Wheel {
     uint32_t channel;
     uint16_t in1;
     uint16_t in2;
+    TIM_HandleTypeDef* encoder;
+    chassis::CounterWidth counterWidth;
+    int motorSign;
+    int encoderSign;
+    uint32_t countsPerWheelTurn;
 };
 
-constexpr std::array<Wheel, 4> wheels{{
-    {TIM_CHANNEL_1, LF1_Pin, LF2_Pin}, {TIM_CHANNEL_2, RF1_Pin, RF2_Pin},
-    {TIM_CHANNEL_3, LB1_Pin, LB2_Pin}, {TIM_CHANNEL_4, RB1_Pin, RB2_Pin},
+using chassis::CounterWidth;
+// Calibrate motor direction, encoder direction and quadrature counts per wheel turn.
+constexpr chassis::Wheels<Wheel> wheels{{
+    {TIM_CHANNEL_1, LF1_Pin, LF2_Pin, &htim2, CounterWidth::bits32, 1, 1, 0},
+    {TIM_CHANNEL_2, RF1_Pin, RF2_Pin, &htim3, CounterWidth::bits16, 1, 1, 0},
+    {TIM_CHANNEL_3, LB1_Pin, LB2_Pin, &htim4, CounterWidth::bits16, 1, 1, 0},
+    {TIM_CHANNEL_4, RB1_Pin, RB2_Pin, &htim5, CounterWidth::bits32, 1, 1, 0},
 }};
-std::array<int, 4> wheelDuty{};
+constexpr bool reportRpm = wheels[0].countsPerWheelTurn && wheels[1].countsPerWheelTurn
+    && wheels[2].countsPerWheelTurn && wheels[3].countsPerWheelTurn;
+constexpr uint32_t encoderPeriodMs = 20;
+constexpr uint32_t reportPeriodMs = 200;
+
+struct EncoderState {
+    bool ready = false;
+    uint32_t previous = 0;
+    std::optional<chassis::EncoderReading> sample;
+};
+
+struct RxByte {
+    uint8_t value;
+    uint32_t frameEndMs;
+};
+
+chassis::Wheels<EncoderState> encoders{};
+chassis::Wheels<int> wheelDuty{};
+chassis::ManualJog manualJog;
 bool pwmReady = false;
-uint32_t lastJog = 0;
+uint32_t lastEncoderSample = 0;
 uint32_t lastReport = 0;
 
-std::array<uint8_t, 128> rxRing{};
+std::array<RxByte, 128> rxRing{};
 std::atomic<unsigned> rxHead{0};
 std::atomic<unsigned> rxTail{0};
 std::atomic<bool> rxLost{false};
 uint8_t rxByte = 0;
 chassis::LineBuffer uartLines;
 
-std::array<int, 4> jogDuty(chassis::Jog jog)
-{
-    const int d = jog.duty;
-    switch (jog.direction) {
-    case 'F': return {d, d, d, d};
-    case 'B': return {-d, -d, -d, -d};
-    case 'L': return {-d, d, d, -d};
-    case 'R': return {d, -d, -d, d};
-    case 'Q': return {-d, d, -d, d};
-    case 'E': return {d, -d, d, -d};
-    case '1': return {d, 0, 0, 0};
-    case '2': return {0, d, 0, 0};
-    case '3': return {0, 0, d, 0};
-    case '4': return {0, 0, 0, d};
-    default: return {};
-    }
-}
+std::array<uint32_t, 8> pendingPongs{};
+std::size_t pongHead = 0;
+std::size_t pongCount = 0;
+std::atomic<bool> txBusy{false};
+char txFrame[128];
 
-void setWheelDuty(const std::array<int, 4>& duty)
+void setWheelDuty(const chassis::Wheels<int>& duty)
 {
     if (duty == wheelDuty) {
         return;
@@ -59,9 +75,10 @@ void setWheelDuty(const std::array<int, 4>& duty)
     bool moving = false;
     for (std::size_t i = 0; i < wheels.size(); ++i) {
         const auto& wheel = wheels[i];
-        HAL_GPIO_WritePin(GPIOD, wheel.in1, duty[i] > 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(GPIOD, wheel.in2, duty[i] < 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);
-        const int magnitude = duty[i] < 0 ? -duty[i] : duty[i];
+        const int output = duty[i] * wheel.motorSign;
+        HAL_GPIO_WritePin(GPIOD, wheel.in1, output > 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(GPIOD, wheel.in2, output < 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        const int magnitude = output < 0 ? -output : output;
         __HAL_TIM_SET_COMPARE(&htim1, wheel.channel, period * magnitude / 100);
         moving |= magnitude != 0;
     }
@@ -71,34 +88,57 @@ void setWheelDuty(const std::array<int, 4>& duty)
     }
 }
 
-void sendFrame(char* data, int size, std::size_t capacity)
+bool startTx(int size)
 {
-    if (size > 0 && static_cast<std::size_t>(size) < capacity) {
-        HAL_UART_Transmit(&huart2, reinterpret_cast<uint8_t*>(data),
-                          static_cast<uint16_t>(size), 10);
+    if (size <= 0 || static_cast<std::size_t>(size) >= sizeof(txFrame)) {
+        return false;
     }
+    txBusy = true;
+    if (HAL_UART_Transmit_IT(&huart2, reinterpret_cast<uint8_t*>(txFrame),
+                             static_cast<uint16_t>(size)) == HAL_OK) {
+        return true;
+    }
+    txBusy = false;
+    return false;
 }
 
-void receiveFrame(std::string_view line)
+void receiveFrame(std::string_view line, uint32_t frameEndMs)
 {
-    chassis::Jog jog;
-    if (chassis::parseJog(line, jog)) {
-        if (pwmReady) {
-            setWheelDuty(jogDuty(jog));
-            lastJog = HAL_GetTick();
+    if (manualJog.receive(line, frameEndMs)) {
+        if (manualJog.duty() == chassis::Wheels<int>{}) {
+            setWheelDuty({});
         }
         return;
     }
 
     uint32_t id = 0;
-    if (line.substr(0, 5) == "PING," && chassis::parseInteger(line.substr(5), id)) {
-        char reply[24];
-        const int size = std::snprintf(reply, sizeof(reply), "PONG,%" PRIu32 ",STM\n", id);
-        sendFrame(reply, size, sizeof(reply));
+    if (line.substr(0, 5) == "PING," && chassis::parseInteger(line.substr(5), id)
+        && pongCount < pendingPongs.size()) {
+        pendingPongs[(pongHead + pongCount) % pendingPongs.size()] = id;
+        ++pongCount;
     }
 }
 
-void report()
+void sampleEncoders(uint32_t now)
+{
+    const uint32_t elapsed = now - lastEncoderSample;
+    if (elapsed < encoderPeriodMs) {
+        return;
+    }
+    lastEncoderSample = now;
+    for (std::size_t i = 0; i < wheels.size(); ++i) {
+        const auto& wheel = wheels[i];
+        auto& state = encoders[i];
+        if (state.ready) {
+            const uint32_t current = __HAL_TIM_GET_COUNTER(wheel.encoder);
+            state.sample = chassis::EncoderReading::measure(
+                state.previous, current, wheel.counterWidth, wheel.encoderSign, elapsed);
+            state.previous = current;
+        }
+    }
+}
+
+int formatReport()
 {
     int measured[4];
     const uint32_t period = __HAL_TIM_GET_AUTORELOAD(&htim1) + 1;
@@ -106,14 +146,52 @@ void report()
         const int duty = __HAL_TIM_GET_COMPARE(&htim1, wheels[i].channel) * 100 / period;
         measured[i] = wheelDuty[i] < 0 ? -duty : duty;
     }
-    char frame[64];
-    const int size = std::snprintf(frame, sizeof(frame), "S,%d,%d,%d,%d,%d,%u,%u,%u\n",
+    const int statusSize = std::snprintf(txFrame, sizeof(txFrame), "S,%d,%d,%d,%d,%d,%u,%u,%u\n",
         HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET,
         measured[0], measured[1], measured[2], measured[3],
         static_cast<unsigned>(__HAL_TIM_GET_COMPARE(&htim8, TIM_CHANNEL_1)),
         static_cast<unsigned>(__HAL_TIM_GET_COMPARE(&htim8, TIM_CHANNEL_2)),
         static_cast<unsigned>(__HAL_TIM_GET_COMPARE(&htim8, TIM_CHANNEL_3)));
-    sendFrame(frame, size, sizeof(frame));
+    if (statusSize <= 0 || static_cast<std::size_t>(statusSize) >= sizeof(txFrame)) {
+        return 0;
+    }
+
+    char rates[4][12];
+    for (std::size_t i = 0; i < wheels.size(); ++i) {
+        const auto& sample = encoders[i].sample;
+        std::optional<int32_t> rate;
+        if (sample) {
+            rate = reportRpm ? sample->rpmTenths(wheels[i].countsPerWheelTurn)
+                             : std::optional<int32_t>(sample->countsPerSecond());
+        }
+        if (rate) {
+            std::snprintf(rates[i], sizeof(rates[i]), "%" PRId32, *rate);
+        } else {
+            std::snprintf(rates[i], sizeof(rates[i]), "NA");
+        }
+    }
+    const int encoderSize = std::snprintf(txFrame + statusSize, sizeof(txFrame) - statusSize,
+        "E,%s,%s,%s,%s,%s\n", reportRpm ? "RPM10" : "CPS", rates[0], rates[1], rates[2], rates[3]);
+    return encoderSize > 0 ? statusSize + encoderSize : 0;
+}
+
+void serviceTx(uint32_t now)
+{
+    if (txBusy) {
+        return;
+    }
+    if (now - lastReport >= reportPeriodMs) {
+        if (startTx(formatReport())) {
+            lastReport = now;
+        }
+    } else if (pongCount) {
+        const int size = std::snprintf(txFrame, sizeof(txFrame), "PONG,%" PRIu32 ",STM\n",
+                                       pendingPongs[pongHead]);
+        if (startTx(size)) {
+            pongHead = (pongHead + 1) % pendingPongs.size();
+            --pongCount;
+        }
+    }
 }
 
 void startRx()
@@ -123,39 +201,61 @@ void startRx()
     }
 }
 
-} // namespace
-
-void ChassisApp_Init(void)
-{
-    pwmReady = true;
-    for (const auto& wheel : wheels) {
-        pwmReady &= HAL_TIM_PWM_Start(&htim1, wheel.channel) == HAL_OK;
-    }
-    startRx();
-}
-
-void ChassisApp_Run(void)
+void recoverRx()
 {
     if (rxLost.exchange(false)) {
+        manualJog.stop();
         setWheelDuty({});
         rxTail = rxHead.load();
         uartLines.discardLine();
         startRx();
     }
-    for (unsigned count = 0; count < rxRing.size() && rxTail != rxHead; ++count) {
+}
+
+} // namespace
+
+void ChassisApp_Init(void)
+{
+    HAL_GPIO_WritePin(STBY_GPIO_Port, STBY_Pin, GPIO_PIN_RESET);
+    pwmReady = true;
+    for (std::size_t i = 0; i < wheels.size(); ++i) {
+        const auto& wheel = wheels[i];
+        __HAL_TIM_SET_COMPARE(&htim1, wheel.channel, 0);
+        pwmReady &= HAL_TIM_PWM_Start(&htim1, wheel.channel) == HAL_OK;
+        auto& state = encoders[i];
+        state.ready = HAL_TIM_Encoder_Start(wheel.encoder, TIM_CHANNEL_ALL) == HAL_OK;
+        if (state.ready) {
+            state.previous = __HAL_TIM_GET_COUNTER(wheel.encoder);
+        }
+    }
+    lastEncoderSample = HAL_GetTick();
+    lastReport = lastEncoderSample;
+    startRx();
+}
+
+void ChassisApp_Run(void)
+{
+    recoverRx();
+    manualJog.expire(HAL_GetTick());
+    if (pwmReady) {
+        setWheelDuty(manualJog.duty());
+    }
+    for (unsigned count = 0; count < rxRing.size() && rxTail != rxHead && !rxLost; ++count) {
         const unsigned tail = rxTail;
-        const unsigned char byte = rxRing[tail];
+        const auto byte = rxRing[tail];
         rxTail = (tail + 1) % rxRing.size();
-        uartLines.feed(&byte, 1, receiveFrame);
+        uartLines.feed(&byte.value, 1, [byte](std::string_view line) {
+            receiveFrame(line, byte.frameEndMs);
+        });
     }
+    recoverRx();
     const uint32_t now = HAL_GetTick();
-    if (now - lastJog >= chassis::jogTimeoutMs) {
-        setWheelDuty({});
+    manualJog.expire(now);
+    if (pwmReady) {
+        setWheelDuty(manualJog.duty());
     }
-    if (now - lastReport >= 200) {
-        lastReport = now;
-        report();
-    }
+    sampleEncoders(now);
+    serviceTx(now);
 }
 
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* uart)
@@ -168,10 +268,17 @@ extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* uart)
     if (next == rxTail) {
         rxLost = true;
     } else {
-        rxRing[head] = rxByte;
+        rxRing[head] = {rxByte, rxByte == '\n' ? HAL_GetTick() : 0};
         rxHead = next;
     }
     startRx();
+}
+
+extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef* uart)
+{
+    if (uart == &huart2) {
+        txBusy = false;
+    }
 }
 
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef* uart)
