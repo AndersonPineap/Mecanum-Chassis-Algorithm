@@ -9,6 +9,30 @@ namespace chassis {
 
 constexpr int dutyLimit = 20;
 constexpr uint32_t jogTimeoutMs = 350;
+constexpr uint32_t wirelessHeartbeatMs = 500;
+constexpr uint32_t wirelessHeartbeatTimeoutMs = 3 * wirelessHeartbeatMs;
+
+struct WirelessStatus {
+    bool bleConnected = false;
+    bool wifiConnected = false;
+};
+
+inline std::array<char, 6> wirelessStatusFrame(WirelessStatus status)
+{
+    return {'W', ',', status.bleConnected ? '1' : '0', ',',
+            status.wifiConnected ? '1' : '0', '\n'};
+}
+
+inline bool parseWirelessStatus(std::string_view line, WirelessStatus& status)
+{
+    if (line.size() != 5 || line.substr(0, 2) != "W," || line[3] != ','
+        || (line[2] != '0' && line[2] != '1')
+        || (line[4] != '0' && line[4] != '1')) {
+        return false;
+    }
+    status = {line[2] == '1', line[4] == '1'};
+    return true;
+}
 
 class LineBuffer {
 public:

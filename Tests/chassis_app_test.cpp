@@ -1,5 +1,6 @@
 #include "chassis_app.h"
 #include "check.hpp"
+#include "connection_screen.hpp"
 #include "tim.h"
 #include "usart.h"
 
@@ -9,12 +10,14 @@
 TIM_HandleTypeDef htim1{8399}, htim2{0xffffffff}, htim3{65535}, htim4{65535},
                    htim5{0xffffffff}, htim8{19999};
 GPIO_TypeDef directionPort, standbyPort;
-UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart2, huart4;
 
 namespace {
 
 uint32_t tick = 1000;
 uint8_t* rxData = nullptr;
+uint8_t* hc05Data = nullptr;
+chassis::ConnectionStatus display{};
 const uint8_t* txData = nullptr;
 uint16_t txSize = 0;
 unsigned startedPwm = 0;
@@ -30,13 +33,14 @@ void runAt(uint32_t now)
     ChassisApp_Run();
 }
 
-void feed(std::string_view data)
+void feed(std::string_view data, UART_HandleTypeDef& uart = huart2)
 {
+    auto& destination = &uart == &huart4 ? hc05Data : rxData;
     for (const unsigned char byte : data) {
-        CHECK(rxData);
-        *rxData = byte;
-        rxData = nullptr;
-        HAL_UART_RxCpltCallback(&huart2);
+        CHECK(destination);
+        *destination = byte;
+        destination = nullptr;
+        HAL_UART_RxCpltCallback(&uart);
     }
 }
 
@@ -134,7 +138,50 @@ void checkApplication()
     completeTx();
 }
 
+void checkWirelessStatus()
+{
+    runAt(1100);
+    CHECK(display == chassis::ConnectionStatus{false, false, false, false});
+    feed("W,1,0\n");
+    feed("J,F,20\n", huart4);
+    runAt(1100);
+    CHECK(display == chassis::ConnectionStatus{true, true, true, false});
+    checkStopped(); // UART4 activity does not enter the jog parser.
+
+    feed("J,F,5\n");
+    runAt(1101);
+    CHECK(driverEnables == 1);
+    runAt(1300);
+    feed("W,0,1\n");
+    runAt(1300);
+    CHECK(display == chassis::ConnectionStatus{true, true, false, true});
+    runAt(1450);
+    checkStopped(); // The heartbeat does not renew the motion timeout.
+
+    runAt(2799);
+    feed("W,1,2\nW,0,0,1\n");
+    runAt(2799);
+    CHECK(display == chassis::ConnectionStatus{true, true, false, true});
+    runAt(2800);
+    CHECK(display == chassis::ConnectionStatus{true, false, false, false});
+    runAt(3100);
+    CHECK(display == chassis::ConnectionStatus{false, false, false, false});
+
+    hc05Data = nullptr;
+    HAL_UART_ErrorCallback(&huart4);
+    feed("X", huart4);
+    feed("W,1,1\n");
+    runAt(3101);
+    CHECK(display == chassis::ConnectionStatus{true, true, true, true});
+    checkStopped();
+}
+
 } // namespace
+
+void chassis::runConnectionDisplay(uint32_t, ConnectionStatus status)
+{
+    display = status;
+}
 
 HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef* timer, uint32_t channel)
 {
@@ -174,11 +221,12 @@ uint32_t HAL_GetTick() { return tick; }
 
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef* uart, uint8_t* data, uint16_t size)
 {
-    CHECK(uart == &huart2 && size == 1);
-    if (rxData) {
+    CHECK((uart == &huart2 || uart == &huart4) && size == 1);
+    auto& destination = uart == &huart4 ? hc05Data : rxData;
+    if (destination) {
         return HAL_BUSY;
     }
-    rxData = data;
+    destination = data;
     return HAL_OK;
 }
 
@@ -216,6 +264,8 @@ int main(int argc, char** argv)
         runAt(1200);
         CHECK(transmitting() == "S,1,10,10,10,10,0,0,0\nE,CPS,0,NA,0,0\n");
         completeTx();
+    } else if (scenario == "wireless-status") {
+        checkWirelessStatus();
     } else {
         checkApplication();
     }

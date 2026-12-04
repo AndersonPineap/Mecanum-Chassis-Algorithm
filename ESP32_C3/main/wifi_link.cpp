@@ -33,10 +33,17 @@ struct TcpReply {
 };
 
 std::atomic<uint32_t> activeSession{0};
+std::atomic<bool> stationConnected{false};
 QueueHandle_t tcpReplies;
+
+void onStationConnected(void*, esp_event_base_t, int32_t, void*)
+{
+    stationConnected = true;
+}
 
 void onStationDisconnected(void*, esp_event_base_t, int32_t, void*)
 {
+    stationConnected = false;
     activeSession = 0;
     submitJog({});
 }
@@ -176,6 +183,8 @@ void startWifi(const char* networkName)
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_t* netif = esp_netif_create_default_wifi_ap();
     ESP_ERROR_CHECK(netif ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_STACONNECTED,
+                                               onStationConnected, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_STADISCONNECTED,
                                                onStationDisconnected, nullptr));
 
@@ -211,6 +220,11 @@ void startWifi(const char* networkName)
 bool isTcpPeerCurrent(uint32_t session)
 {
     return session != 0 && activeSession == session;
+}
+
+bool hasWifiStation()
+{
+    return stationConnected;
 }
 
 void sendTcpReply(uint32_t session, const Reply& reply)

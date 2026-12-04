@@ -52,6 +52,7 @@ void copySerialPage(uint32_t after, SerialPage& page);
 void submitJog(chassis::Jog jog);
 
 bool isBlePeerCurrent(uint32_t session);
+bool hasBlePeer();
 bool isTcpPeerCurrent(uint32_t session);
 void sendBleReply(uint32_t session, const Reply& reply);
 void sendTcpReply(uint32_t session, const Reply& reply);

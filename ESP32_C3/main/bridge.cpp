@@ -1,5 +1,6 @@
 #include "bridge.hpp"
 #include "bridge_protocol.hpp"
+#include "wifi_link.hpp"
 
 #include <cinttypes>
 #include <algorithm>
@@ -117,6 +118,7 @@ void bridgeTask(void*)
     char uartBytes[128];
     DashboardState state{};
     TickType_t lastTelemetry = 0;
+    TickType_t lastWirelessReport = xTaskGetTickCount();
 
     for (;;) {
         const int count = uart_read_bytes(stmPort, uartBytes, sizeof(uartBytes), 0);
@@ -147,6 +149,11 @@ void bridgeTask(void*)
 
         const TickType_t now = xTaskGetTickCount();
         state.online = state.online && now - lastTelemetry < pdMS_TO_TICKS(700);
+        if (now - lastWirelessReport >= pdMS_TO_TICKS(chassis::wirelessHeartbeatMs)) {
+            lastWirelessReport = now;
+            const auto frame = chassis::wirelessStatusFrame({hasBlePeer(), hasWifiStation()});
+            sendFrame(state, frame.data(), frame.size());
+        }
         TimedJog motion{};
         if (xQueueReceive(jogs, &motion, 0) == pdTRUE) {
             if (motion.jog.direction == 'S'

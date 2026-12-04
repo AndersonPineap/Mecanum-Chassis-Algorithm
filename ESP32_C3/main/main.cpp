@@ -118,6 +118,11 @@ bool isBlePeerCurrent(uint32_t session)
     return session != 0 && activeSession == session;
 }
 
+bool hasBlePeer()
+{
+    return activeSession != 0;
+}
+
 void sendBleReply(uint32_t session, const Reply& reply)
 {
     const BleReply item{session, reply};

@@ -17,3 +17,10 @@ target_link_libraries(chassis_app_test PRIVATE chassis_control)
 add_test(NAME chassis_app COMMAND chassis_app_test)
 add_test(NAME chassis_pwm_start_failure COMMAND chassis_app_test pwm-failure)
 add_test(NAME chassis_encoder_start_failure COMMAND chassis_app_test encoder-failure)
+add_test(NAME chassis_wireless_status COMMAND chassis_app_test wireless-status)
+
+add_executable(connection_screen_test connection_screen_test.cpp
+    ../App/connection_screen.cpp ../App/connection_display.cpp ../App/Fonts/connection_font.cpp)
+target_include_directories(connection_screen_test PRIVATE ../App fake_hal)
+target_compile_features(connection_screen_test PRIVATE cxx_std_17)
+add_test(NAME connection_screen COMMAND connection_screen_test)

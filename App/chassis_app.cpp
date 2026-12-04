@@ -1,6 +1,7 @@
 #include "chassis_app.h"
 #include "chassis_control.hpp"
 #include "chassis_protocol.hpp"
+#include "connection_screen.hpp"
 #include "tim.h"
 #include "usart.h"
 
@@ -33,6 +34,7 @@ constexpr bool reportRpm = wheels[0].countsPerWheelTurn && wheels[1].countsPerWh
     && wheels[2].countsPerWheelTurn && wheels[3].countsPerWheelTurn;
 constexpr uint32_t encoderPeriodMs = 20;
 constexpr uint32_t reportPeriodMs = 200;
+constexpr uint32_t hc05ActivityMs = 2000;
 
 struct EncoderState {
     bool ready = false;
@@ -51,6 +53,13 @@ chassis::ManualJog manualJog;
 bool pwmReady = false;
 uint32_t lastEncoderSample = 0;
 uint32_t lastReport = 0;
+chassis::WirelessStatus espRadio{};
+uint32_t lastEspReport = 0;
+bool espSeen = false;
+std::atomic<bool> hc05Received{false};
+uint8_t hc05RxByte = 0;
+uint32_t lastHc05Activity = 0;
+bool hc05Active = false;
 
 std::array<RxByte, 128> rxRing{};
 std::atomic<unsigned> rxHead{0};
@@ -108,6 +117,12 @@ void receiveFrame(std::string_view line, uint32_t frameEndMs)
         if (manualJog.duty() == chassis::Wheels<int>{}) {
             setWheelDuty({});
         }
+        return;
+    }
+
+    if (chassis::parseWirelessStatus(line, espRadio)) {
+        lastEspReport = frameEndMs;
+        espSeen = true;
         return;
     }
 
@@ -206,6 +221,7 @@ void recoverRx()
     if (rxLost.exchange(false)) {
         manualJog.stop();
         setWheelDuty({});
+        espSeen = false;
         rxTail = rxHead.load();
         uartLines.discardLine();
         startRx();
@@ -231,6 +247,7 @@ void ChassisApp_Init(void)
     lastEncoderSample = HAL_GetTick();
     lastReport = lastEncoderSample;
     startRx();
+    HAL_UART_Receive_IT(&huart4, &hc05RxByte, 1);
 }
 
 void ChassisApp_Run(void)
@@ -256,10 +273,24 @@ void ChassisApp_Run(void)
     }
     sampleEncoders(now);
     serviceTx(now);
+    if (hc05Received.exchange(false)) {
+        lastHc05Activity = now;
+        hc05Active = true;
+    }
+    hc05Active = hc05Active && now - lastHc05Activity < hc05ActivityMs;
+    espSeen = espSeen && now - lastEspReport < chassis::wirelessHeartbeatTimeoutMs;
+    chassis::runConnectionDisplay(now, {
+        hc05Active, espSeen, espSeen && espRadio.bleConnected, espSeen && espRadio.wifiConnected,
+    });
 }
 
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* uart)
 {
+    if (uart == &huart4) {
+        hc05Received = true;
+        HAL_UART_Receive_IT(uart, &hc05RxByte, 1);
+        return;
+    }
     if (uart != &huart2) {
         return;
     }
@@ -286,5 +317,7 @@ extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef* uart)
     if (uart == &huart2) {
         rxLost = true;
         startRx();
+    } else if (uart == &huart4) {
+        HAL_UART_Receive_IT(uart, &hc05RxByte, 1);
     }
 }

@@ -45,6 +45,9 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/chassis_app.cpp
     App/chassis_control.cpp
+    App/connection_screen.cpp
+    App/connection_display.cpp
+    App/Fonts/connection_font.cpp
 )
 
 # Add include paths
