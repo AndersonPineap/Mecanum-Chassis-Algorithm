@@ -79,6 +79,23 @@ STM32 每 200 ms 发送 `S,<STBY>,<LF>,<RF>,<LB>,<RB>,<舵机1µs>,<舵机2µs>,
 
 用 3.3 V USB-TTL 模拟 STM32 时，将适配器 TX/RX 与 SuperMini RX/TX 交叉连接并共地。在终端读到 ESP 发出的 `PING,<序号>` 后，原样回填该序号即可验证桥接。
 
+## HC-05 手机遥控
+
+使用带稳压底板的 HC-05 模块。接线前断开电源，按模块本体和 H11 的信号名核对方向。
+
+| 主板 H11 | HC-05 |
+| --- | --- |
+| 2，`PC10 / UART4_TX` | `RXD` |
+| 3，`PC11 / UART4_RX` | `TXD` |
+| 4，`GND` | `GND` |
+| 5，`5 V` | `VCC` |
+
+H11-1 是 STATE，正常遥控时 H11-6 的 EN/KEY 也不需要控制，H12 保持断开。VCC 为 5 V，UART 信号为 3.3 V 逻辑。模块在普通透传模式下使用从机角色和 `9600 8N1`。能以出厂配置配对和收到数据时，可以直接保留模块参数。需要修改时，按随模块提供的指令集确认 AT 模式、从机及串口参数，退出 AT 模式后再配对。
+
+1. 在 Android 系统蓝牙设置配对 HC-05，首次 PIN 可试 `1234`，具体以模块设置为准。用 [Serial Bluetooth Terminal](https://play.google.com/store/apps/details?id=de.kai_morich.serial_bluetooth_terminal) 选 Classic Bluetooth 再连接。先发送 `TEST`，OLED 的 HC-05 一栏应短暂显示「有数据」。普通 HC-05 的 Classic SPP 透传适用于 Android，iPhone 可使用 ESP32-C3 的 BLE 或 Wi-Fi 通道。
+2. 架空四轮，用串口终端发 `J,F,10;` 可测试一次前进点动。快捷遥控可在 [Bluetooth Electronics](https://www.keuwl.com/apps/bluetoothelectronics/userguide/ct.html) 的方向键或按键中设置前进 `J,F,10;`、后退 `J,B,10;`、左移 `J,L,10;`、右移 `J,R,10;`、左旋 `J,Q,10;`、右旋 `J,E,10;`。按住每 100 ms 续发，松手以及停车按钮发送 `J,S,0;`。
+3. HC-05 接收分号、LF 或 CRLF 结尾的同一套点动帧，占空比范围为 1–20%。350 ms 未收到当前控制端的有效移动帧后停车。运动期间由先取得控制的一路续发，任一路都可发送停车。用 HC-05 时可以单独运行 STM32 和 HC-05。
+
 ## OLED 连接指示屏
 
 主板 H10 提供 `PB9/SDA`、`PB8/SCL`、`3.3 V` 和 `GND`。固件按 **128×64、I²C、SSD1306** 模块实现，先试 7 位地址 `0x3C`，再试 `0x3D`。H10 引脚 1 至 4 依次是 SDA、SCL、3.3 V、GND，接线时按信号名称对应模块引脚。
@@ -93,7 +110,7 @@ STM32 启动时优先使用外部 8 MHz 时钟。若外部时钟起振超时，�
 | ESP32-C3 在线 / 离线 | USART2 是否在最近 1.5 秒收到 ESP32-C3 的有效状态帧。显示「离线」时，BLE 和 Wi-Fi 状态均以问号表示。 |
 | BLE、WiFi 标志 | 实心表示有连接，空心表示无连接。BLE 取自 NimBLE 的连接事件，WiFi 表示有设备加入 SoftAP。 |
 
-ESP32-C3 每 500 ms 发送 `W,<BLE>,<WiFi>\n`，两个状态均为 `0` 或 `1`。例如 `W,1,0` 表示 BLE 有连接、Wi-Fi 热点暂无设备。连接指示屏需要烧录本版本的 STM32 和 ESP32-C3 固件。烧录后可以用蓝牙串口终端向 HC-05 发送任意字符，分别连接和断开 C3 的 BLE 与 Wi-Fi 热点，并观察指示屏的变化。
+ESP32-C3 每 500 ms 发送 `W,<BLE>,<WiFi>\n`，两个状态均为 `0` 或 `1`。例如 `W,1,0` 表示 BLE 有连接、Wi-Fi 热点暂无设备。分别连接和断开 C3 的 BLE 与 Wi-Fi 热点，可以观察指示屏上的链路变化。向 HC-05 发送任意字符即可验证 HC-05 的串口活动指示。
 
 屏幕使用 LEDFont 生成的 12 像素文泉驿点阵宋体压缩字模，共 27 个字形，数组占 553 字节。字模随 STM32 固件编译，运行时从本地 Flash 读取。[字模来源与许可](App/Fonts/FONT-LICENSE.md)
 
@@ -126,6 +143,11 @@ cmake --build --preset Release
 ```
 
 ## 版本记录
+
+### v0.5.4 · 2026-12-06 · Dot Kumo
+
+- HC-05 的 UART4 接入底盘点动，支持手机方向键、旋转、松手停车及 350 ms 续传超时停车。
+- 两路无线按独立的帧边界解析，运动期间由当前控制端续发，两路均可停车。增加控制切换、帧隔离、超时和异常接收回归验证。
 
 ### v0.5.3 · 2026-12-05 · Dot Kumo
 

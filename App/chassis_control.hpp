@@ -7,6 +7,8 @@
 
 namespace chassis {
 
+struct Jog;
+
 // All wheel arrays follow left front, right front, left back, right back.
 template<class T>
 using Wheels = std::array<T, 4>;
@@ -23,6 +25,7 @@ Wheels<float> mixWheelTargets(Motion motion, float limit);
 class ManualJog {
 public:
     bool receive(std::string_view frame, std::uint32_t nowMs);
+    void apply(Jog jog, std::uint32_t nowMs);
     void expire(std::uint32_t nowMs);
     void stop();
     const Wheels<int>& duty() const { return duty_; }

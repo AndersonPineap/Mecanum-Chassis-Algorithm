@@ -42,14 +42,24 @@ struct EncoderState {
     std::optional<chassis::EncoderReading> sample;
 };
 
+enum class WirelessSource : uint8_t { esp, hc05, none };
+
+struct WirelessReceiver {
+    UART_HandleTypeDef* uart;
+    uint8_t byte = 0;
+    chassis::LineBuffer lines{};
+};
+
 struct RxByte {
     uint8_t value;
+    WirelessSource source;
     uint32_t frameEndMs;
 };
 
 chassis::Wheels<EncoderState> encoders{};
 chassis::Wheels<int> wheelDuty{};
 chassis::ManualJog manualJog;
+WirelessSource motionSource = WirelessSource::none;
 bool pwmReady = false;
 uint32_t lastEncoderSample = 0;
 uint32_t lastReport = 0;
@@ -57,16 +67,14 @@ chassis::WirelessStatus espRadio{};
 uint32_t lastEspReport = 0;
 bool espSeen = false;
 std::atomic<bool> hc05Received{false};
-uint8_t hc05RxByte = 0;
 uint32_t lastHc05Activity = 0;
 bool hc05Active = false;
 
 std::array<RxByte, 128> rxRing{};
 std::atomic<unsigned> rxHead{0};
 std::atomic<unsigned> rxTail{0};
-std::atomic<bool> rxLost{false};
-uint8_t rxByte = 0;
-chassis::LineBuffer uartLines;
+std::atomic<unsigned> rxLost{0};
+std::array<WirelessReceiver, 2> receivers{{{&huart2}, {&huart4}}};
 
 std::array<uint32_t, 8> pendingPongs{};
 std::size_t pongHead = 0;
@@ -97,6 +105,24 @@ void setWheelDuty(const chassis::Wheels<int>& duty)
     }
 }
 
+void stopMotion()
+{
+    manualJog.stop();
+    motionSource = WirelessSource::none;
+    setWheelDuty({});
+}
+
+void updateMotion(uint32_t now)
+{
+    manualJog.expire(now);
+    if (manualJog.duty() == chassis::Wheels<int>{}) {
+        motionSource = WirelessSource::none;
+    }
+    if (pwmReady) {
+        setWheelDuty(manualJog.duty());
+    }
+}
+
 bool startTx(int size)
 {
     if (size <= 0 || static_cast<std::size_t>(size) >= sizeof(txFrame)) {
@@ -111,12 +137,21 @@ bool startTx(int size)
     return false;
 }
 
-void receiveFrame(std::string_view line, uint32_t frameEndMs)
+void receiveFrame(std::string_view line, WirelessSource source, uint32_t frameEndMs)
 {
-    if (manualJog.receive(line, frameEndMs)) {
-        if (manualJog.duty() == chassis::Wheels<int>{}) {
-            setWheelDuty({});
+    chassis::Jog jog;
+    if (chassis::parseJog(line, jog)) {
+        if (jog.direction == 'S') {
+            stopMotion();
+        } else if ((motionSource == WirelessSource::none || motionSource == source)
+                   && HAL_GetTick() - frameEndMs < chassis::jogTimeoutMs) {
+            manualJog.apply(jog, frameEndMs);
+            motionSource = source;
         }
+        return;
+    }
+
+    if (source != WirelessSource::esp) {
         return;
     }
 
@@ -209,22 +244,36 @@ void serviceTx(uint32_t now)
     }
 }
 
-void startRx()
+constexpr unsigned lossBit(WirelessSource source)
 {
-    if (HAL_UART_Receive_IT(&huart2, &rxByte, 1) == HAL_ERROR) {
-        rxLost = true;
+    return 1U << static_cast<unsigned>(source);
+}
+
+void startRx(WirelessSource source)
+{
+    auto& receiver = receivers[static_cast<unsigned>(source)];
+    if (HAL_UART_Receive_IT(receiver.uart, &receiver.byte, 1) == HAL_ERROR) {
+        rxLost.fetch_or(lossBit(source));
     }
 }
 
 void recoverRx()
 {
-    if (rxLost.exchange(false)) {
-        manualJog.stop();
-        setWheelDuty({});
+    const unsigned lost = rxLost.exchange(0);
+    if (lost == 0) {
+        return;
+    }
+    stopMotion();
+    rxTail = rxHead.load();
+    if (lost & lossBit(WirelessSource::esp)) {
         espSeen = false;
-        rxTail = rxHead.load();
-        uartLines.discardLine();
-        startRx();
+    }
+    for (const auto source : {WirelessSource::esp, WirelessSource::hc05}) {
+        // Clearing the shared queue may have dropped part of either line.
+        receivers[static_cast<unsigned>(source)].lines.discardLine();
+        if (lost & lossBit(source)) {
+            startRx(source);
+        }
     }
 }
 
@@ -246,31 +295,25 @@ void ChassisApp_Init(void)
     }
     lastEncoderSample = HAL_GetTick();
     lastReport = lastEncoderSample;
-    startRx();
-    HAL_UART_Receive_IT(&huart4, &hc05RxByte, 1);
+    startRx(WirelessSource::esp);
+    startRx(WirelessSource::hc05);
 }
 
 void ChassisApp_Run(void)
 {
     recoverRx();
-    manualJog.expire(HAL_GetTick());
-    if (pwmReady) {
-        setWheelDuty(manualJog.duty());
-    }
+    updateMotion(HAL_GetTick());
     for (unsigned count = 0; count < rxRing.size() && rxTail != rxHead && !rxLost; ++count) {
         const unsigned tail = rxTail;
         const auto byte = rxRing[tail];
         rxTail = (tail + 1) % rxRing.size();
-        uartLines.feed(&byte.value, 1, [byte](std::string_view line) {
-            receiveFrame(line, byte.frameEndMs);
+        receivers[static_cast<unsigned>(byte.source)].lines.feed(&byte.value, 1, [byte](std::string_view line) {
+            receiveFrame(line, byte.source, byte.frameEndMs);
         });
     }
     recoverRx();
     const uint32_t now = HAL_GetTick();
-    manualJog.expire(now);
-    if (pwmReady) {
-        setWheelDuty(manualJog.duty());
-    }
+    updateMotion(now);
     sampleEncoders(now);
     serviceTx(now);
     if (hc05Received.exchange(false)) {
@@ -286,23 +329,27 @@ void ChassisApp_Run(void)
 
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* uart)
 {
+    if (uart != &huart2 && uart != &huart4) {
+        return;
+    }
+    const auto source = uart == &huart4 ? WirelessSource::hc05 : WirelessSource::esp;
     if (uart == &huart4) {
         hc05Received = true;
-        HAL_UART_Receive_IT(uart, &hc05RxByte, 1);
-        return;
     }
-    if (uart != &huart2) {
-        return;
-    }
+    // CubeMX assigns both RX interrupts the same preemption priority.
     const unsigned head = rxHead;
     const unsigned next = (head + 1) % rxRing.size();
     if (next == rxTail) {
-        rxLost = true;
+        rxLost.fetch_or(lossBit(source));
     } else {
-        rxRing[head] = {rxByte, rxByte == '\n' ? HAL_GetTick() : 0};
+        uint8_t value = receivers[static_cast<unsigned>(source)].byte;
+        if (source == WirelessSource::hc05 && value == ';') {
+            value = '\n';
+        }
+        rxRing[head] = {value, source, value == '\n' ? HAL_GetTick() : 0};
         rxHead = next;
     }
-    startRx();
+    startRx(source);
 }
 
 extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef* uart)
@@ -314,10 +361,9 @@ extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef* uart)
 
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef* uart)
 {
-    if (uart == &huart2) {
-        rxLost = true;
-        startRx();
-    } else if (uart == &huart4) {
-        HAL_UART_Receive_IT(uart, &hc05RxByte, 1);
+    if (uart == &huart2 || uart == &huart4) {
+        const auto source = uart == &huart4 ? WirelessSource::hc05 : WirelessSource::esp;
+        rxLost.fetch_or(lossBit(source));
+        startRx(source);
     }
 }

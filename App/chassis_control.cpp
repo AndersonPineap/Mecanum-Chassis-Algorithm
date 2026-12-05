@@ -72,6 +72,12 @@ bool ManualJog::receive(std::string_view frame, std::uint32_t nowMs)
     if (!parseJog(frame, jog)) {
         return false;
     }
+    apply(jog, nowMs);
+    return true;
+}
+
+void ManualJog::apply(Jog jog, std::uint32_t nowMs)
+{
     if (jog.direction == 'S') {
         stop();
     } else {
@@ -79,7 +85,6 @@ bool ManualJog::receive(std::string_view frame, std::uint32_t nowMs)
         lastMotionMs_ = nowMs;
         active_ = true;
     }
-    return true;
 }
 
 void ManualJog::expire(std::uint32_t nowMs)

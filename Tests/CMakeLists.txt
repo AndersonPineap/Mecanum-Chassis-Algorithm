@@ -18,6 +18,7 @@ add_test(NAME chassis_app COMMAND chassis_app_test)
 add_test(NAME chassis_pwm_start_failure COMMAND chassis_app_test pwm-failure)
 add_test(NAME chassis_encoder_start_failure COMMAND chassis_app_test encoder-failure)
 add_test(NAME chassis_wireless_status COMMAND chassis_app_test wireless-status)
+add_test(NAME chassis_hc05_jog COMMAND chassis_app_test hc05-jog)
 
 add_executable(connection_screen_test connection_screen_test.cpp
     ../App/connection_screen.cpp ../App/connection_display.cpp

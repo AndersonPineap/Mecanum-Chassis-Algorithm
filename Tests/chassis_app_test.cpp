@@ -143,10 +143,10 @@ void checkWirelessStatus()
     runAt(1100);
     CHECK(display == chassis::ConnectionStatus{false, false, false, false});
     feed("W,1,0\n");
-    feed("J,F,20\n", huart4);
+    feed("W,0,1\nPING,7\n", huart4);
     runAt(1100);
     CHECK(display == chassis::ConnectionStatus{true, true, true, false});
-    checkStopped(); // UART4 activity does not enter the jog parser.
+    checkStopped();
 
     feed("J,F,5\n");
     runAt(1101);
@@ -169,10 +169,71 @@ void checkWirelessStatus()
 
     hc05Data = nullptr;
     HAL_UART_ErrorCallback(&huart4);
+    runAt(3100);
     feed("X", huart4);
-    feed("W,1,1\n");
+    feed("\nW,1,1\n");
     runAt(3101);
     CHECK(display == chassis::ConnectionStatus{true, true, true, true});
+    checkStopped();
+}
+
+void checkHc05Jog()
+{
+    feed("J,", huart4);
+    feed("F,8\n");
+    runAt(1000);
+    checkStopped();
+
+    feed("F,8;", huart4);
+    runAt(1001);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{672, 672, 672, 672});
+    CHECK(display == chassis::ConnectionStatus{true, false, false, false});
+
+    feed("J,B,20\n");
+    feed("J,F,21;", huart4);
+    runAt(1100);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{672, 672, 672, 672});
+
+    feed("J,F,8;", huart4);
+    runAt(1250);
+    runAt(1449);
+    CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET);
+    runAt(1450);
+    checkStopped();
+
+    feed("J,F,10\r\n", huart4);
+    runAt(1451);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{840, 840, 840, 840});
+    feed("J,S,0\n");
+    runAt(1452);
+    checkStopped();
+
+    feed("J,B,5\n");
+    runAt(1453);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{420, 420, 420, 420});
+    feed("J,F,10;J,S,0;", huart4);
+    runAt(1454);
+    checkStopped();
+
+    const auto previousEnables = driverEnables;
+    feed("J,F,8;", huart4);
+    runAt(1804);
+    checkStopped();
+    CHECK(driverEnables == previousEnables);
+
+    feed("J,L,7;J,", huart4);
+    runAt(1805);
+    CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET);
+    hc05Data = nullptr;
+    HAL_UART_ErrorCallback(&huart4);
+    feed("F,10;J,F,10;", huart4);
+    runAt(1806);
+    checkStopped();
+    feed(";J,R,6;", huart4);
+    runAt(1807);
+    CHECK(htim1.compare == std::array<uint32_t, 4>{504, 504, 504, 504});
+    feed(std::string(128, 'x'), huart4);
+    runAt(1808);
     checkStopped();
 }
 
@@ -266,6 +327,8 @@ int main(int argc, char** argv)
         completeTx();
     } else if (scenario == "wireless-status") {
         checkWirelessStatus();
+    } else if (scenario == "hc05-jog") {
+        checkHc05Jog();
     } else {
         checkApplication();
     }
