@@ -27,3 +27,8 @@ target_compile_features(connection_screen_test PRIVATE cxx_std_17)
 add_test(NAME connection_screen COMMAND connection_screen_test)
 add_test(NAME connection_screen_hc05 COMMAND connection_screen_test hc05)
 add_test(NAME connection_screen_early_hc05 COMMAND connection_screen_test early-hc05)
+
+add_executable(startup_clock_test startup_clock_test.cpp ../App/startup_clock.cpp)
+target_include_directories(startup_clock_test PRIVATE ../App fake_hal)
+target_compile_features(startup_clock_test PRIVATE cxx_std_17)
+add_test(NAME startup_clock COMMAND startup_clock_test)
