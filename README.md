@@ -92,23 +92,26 @@ STM32 每 200 ms 发送 `S,<STBY>,<LF>,<RF>,<LB>,<RB>,<舵机1µs>,<舵机2µs>,
 
 H11-1 是 STATE，正常遥控时 H11-6 的 EN/KEY 也不需要控制，H12 保持断开。VCC 为 5 V，UART 信号为 3.3 V 逻辑。模块在普通透传模式下使用从机角色和 `9600 8N1`。能以出厂配置配对和收到数据时，可以直接保留模块参数。需要修改时，按随模块提供的指令集确认 AT 模式、从机及串口参数，退出 AT 模式后再配对。
 
-1. 在 Android 系统蓝牙设置配对 HC-05，首次 PIN 可试 `1234`，具体以模块设置为准。用 [Serial Bluetooth Terminal](https://play.google.com/store/apps/details?id=de.kai_morich.serial_bluetooth_terminal) 选 Classic Bluetooth 再连接。先发送 `TEST`，OLED 的 HC-05 一栏应短暂显示「有数据」。普通 HC-05 的 Classic SPP 透传适用于 Android，iPhone 可使用 ESP32-C3 的 BLE 或 Wi-Fi 通道。
+1. 在 Android 系统蓝牙设置配对 HC-05，首次 PIN 可试 `1234`，具体以模块设置为准。用 [Serial Bluetooth Terminal](https://play.google.com/store/apps/details?id=de.kai_morich.serial_bluetooth_terminal) 选 Classic Bluetooth 再连接。先发送 `TEST`，OLED 应显示 `HC-05 RX` 和 `TEST`。普通 HC-05 的 Classic SPP 透传适用于 Android，iPhone 可使用 ESP32-C3 的 BLE 或 Wi-Fi 通道。
 2. 架空四轮，用串口终端发 `J,F,10;` 可测试一次前进点动。快捷遥控可在 [Bluetooth Electronics](https://www.keuwl.com/apps/bluetoothelectronics/userguide/ct.html) 的方向键或按键中设置前进 `J,F,10;`、后退 `J,B,10;`、左移 `J,L,10;`、右移 `J,R,10;`、左旋 `J,Q,10;`、右旋 `J,E,10;`。按住每 100 ms 续发，松手以及停车按钮发送 `J,S,0;`。
 3. HC-05 接收分号、LF 或 CRLF 结尾的同一套点动帧，占空比范围为 1–20%。350 ms 未收到当前控制端的有效移动帧后停车。运动期间由先取得控制的一路续发，任一路都可发送停车。用 HC-05 时可以单独运行 STM32 和 HC-05。
 
-## OLED 连接指示屏
+## OLED 调试界面
 
 主板 H10 提供 `PB9/SDA`、`PB8/SCL`、`3.3 V` 和 `GND`。固件按 **128×64、I²C、SSD1306** 模块实现，先试 7 位地址 `0x3C`，再试 `0x3D`。H10 引脚 1 至 4 依次是 SDA、SCL、3.3 V、GND，接线时按信号名称对应模块引脚。
 
-STM32 上电或松开 NRST 复位键后，OLED 播放 **Kumori** 动画。粒子从四周汇聚成云，云上浮时下方逐字显示 Kumori，随后云收拢成旋转的加载图标。默认布局只显示 HC-05，图标等到本次启动期间收到过 HC-05 的串口字节后淡出，再显示连接指示屏。动画期间 STM32 持续处理串口数据。
+STM32 上电或松开 NRST 复位键后，OLED 播放 **Kumori** 动画。画面淡出后进入调试界面，无数据时显示 `Waiting...`，三个点逐个亮起并循环。接收的数据和点动指令按以下规则显示。
+
+- HC-05 的普通数据在 `HC-05 RX` 下显示。分号或换行结束一组数据，连续 40 ms 未收到字节时也会显示这一组。点动指令需要在同一组内带上分号或换行。
+- ESP32-C3 的 BLE 调试助手向 Nordic UART 写入特征 `6E400002-…` 写入普通数据，OLED 在 `BLE RX` 下显示该次写入。此功能需要 STM32 和 ESP32-C3 均烧录本版固件。`PING,42` 等原有诊断命令仍以 LF 结尾。
+- 每次预览前 28 字节，超出显示范围时标题出现 `+`。可打印 ASCII 直接显示，二进制与非 ASCII 数据以十六进制显示。最近的数据保留约 4 秒。
+- 被 STM32 接受的点动命令优先显示前后箭头、左右横移箭头、旋转、单轮或停车图标。动作结束后回到仍有效的数据预览或等待动画。
 
 STM32 启动时优先使用外部 8 MHz 时钟。若外部时钟起振超时，启动代码改用片内 16 MHz 时钟驱动 PLL，标称系统时钟仍为 168 MHz，继续初始化 OLED 和其他外设。
 
-HC-05 的「有数据 / 无数据」表示 STM32 的 UART4 最近 2 秒是否收到字节。H11 的蓝牙 STATE 没有连到 STM32，因此配对或连接后静默时显示「无数据」。发一条 `TEST` 即可退出启动等待并验证指示。
+需要在等待界面恢复 ESP32-C3 的连接标志时，把 `App/connection_screen.hpp` 中的 `CHASSIS_OLED_SHOW_ESP32` 改为 `1` 并重新构建 STM32 固件。这个开关只影响等待页的 C3、BLE、Wi-Fi 状态标志，BLE 数据仍会出现在调试界面。
 
-需要恢复 ESP32-C3 界面时，把 `App/connection_screen.hpp` 中的 `CHASSIS_OLED_SHOW_ESP32` 改为 `1` 并重新构建 STM32 固件。双模块布局会重新显示 ESP32-C3、BLE 和 Wi-Fi，且 ESP32-C3 的有效心跳也可结束启动等待。ESP32-C3 每 500 ms 发送 `W,<BLE>,<WiFi>\n`，有效状态帧 1.5 秒未更新即显示离线。BLE、Wi-Fi 的实心标志表示有设备连接，空心表示无连接，问号表示 STM32 暂无链路数据。
-
-屏幕使用 LEDFont 生成的 12 像素文泉驿点阵宋体压缩字模，共 27 个字形，数组占 553 字节。字模随 STM32 固件编译，运行时从本地 Flash 读取。[字模来源与许可](App/Fonts/FONT-LICENSE.md)
+屏幕使用 12 像素文泉驿点阵宋体，覆盖可打印 ASCII 和屏幕方向标签，共 118 个字形，数组占 1795 字节。字模随 STM32 固件编译。[字模来源与许可](App/Fonts/FONT-LICENSE.md)
 
 ## STM32 底盘算法与上板校准
 
@@ -139,6 +142,11 @@ cmake --build --preset Release
 ```
 
 ## 版本记录
+
+### v0.5.6 · 2026-12-06 · Dot Kumo
+
+- OLED 增加普通数据预览、循环点亮的 `Waiting...` 和随点动命令变化的方向图标。
+- ESP32-C3 将 BLE 写入以独立帧送给 STM32 显示，HC-05 透传数据可直接预览。增加数据与控制指令隔离、等待动画、方向图标和 I²C 补传回归验证。
 
 ### v0.5.5 · 2026-12-06 · Dot Kumo
 

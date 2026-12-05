@@ -1,5 +1,6 @@
 #include "bridge.hpp"
 #include "bridge_protocol.hpp"
+#include "oled_debug_protocol.hpp"
 #include "wifi_link.hpp"
 
 #include <cinttypes>
@@ -20,6 +21,7 @@ namespace {
 
 constexpr uart_port_t stmPort = UART_NUM_1;
 constexpr TickType_t replyTimeout = pdMS_TO_TICKS(500);
+constexpr TickType_t previewPeriod = pdMS_TO_TICKS(40);
 
 struct Request {
     Peer peer;
@@ -27,8 +29,14 @@ struct Request {
     bool valid;
 };
 
+struct BlePreview {
+    uint32_t session;
+    chassis::OledDebugData data;
+};
+
 QueueHandle_t requests;
 QueueHandle_t jogs;
+QueueHandle_t blePreviews;
 QueueHandle_t dashboardStates;
 std::array<SerialEntry, 80> serialJournal{};
 uint32_t serialNewest = 0;
@@ -72,8 +80,9 @@ bool sendFrame(DashboardState& state, const char* frame, int size)
     if (written != size) {
         return false;
     }
-    std::memcpy(state.lastTx, frame, size - 1);
-    state.lastTx[size - 1] = '\0';
+    const auto previewSize = std::min(static_cast<std::size_t>(size - 1), sizeof(state.lastTx) - 1);
+    std::memcpy(state.lastTx, frame, previewSize);
+    state.lastTx[previewSize] = '\0';
     return true;
 }
 
@@ -119,6 +128,7 @@ void bridgeTask(void*)
     DashboardState state{};
     TickType_t lastTelemetry = 0;
     TickType_t lastWirelessReport = xTaskGetTickCount();
+    TickType_t lastPreview = lastWirelessReport - previewPeriod;
 
     for (;;) {
         const int count = uart_read_bytes(stmPort, uartBytes, sizeof(uartBytes), 0);
@@ -163,6 +173,14 @@ void bridgeTask(void*)
                                                motion.jog.direction, motion.jog.duty);
                 sendFrame(state, frame, size);
             }
+        }
+        BlePreview preview{};
+        if (now - lastPreview >= previewPeriod && xQueueReceive(blePreviews, &preview, 0) == pdTRUE
+            && isBlePeerCurrent(preview.session)) {
+            chassis::OledDebugFrame frame{};
+            const auto size = chassis::encodeOledDebugData(frame, preview.data);
+            sendFrame(state, frame.data(), size);
+            lastPreview = now;
         }
         xQueueOverwrite(dashboardStates, &state);
 
@@ -218,8 +236,9 @@ void startBridge()
     ESP_ERROR_CHECK(uart_driver_install(stmPort, 512, 0, 0, nullptr, 0));
     requests = xQueueCreate(12, sizeof(Request));
     jogs = xQueueCreate(1, sizeof(TimedJog));
+    blePreviews = xQueueCreate(1, sizeof(BlePreview));
     dashboardStates = xQueueCreate(1, sizeof(DashboardState));
-    ESP_ERROR_CHECK(requests && jogs && dashboardStates ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(requests && jogs && blePreviews && dashboardStates ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreate(bridgeTask, "stm32_bridge", 4096, nullptr, 5, nullptr)
                     == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }
@@ -230,6 +249,19 @@ bool submitLine(Peer peer, std::string_view line)
     request.peer = peer;
     request.valid = parsePing(line, request.ping);
     return xQueueSend(requests, &request, 0) == pdTRUE;
+}
+
+void submitBlePreview(uint32_t session, const uint8_t* bytes, std::size_t size)
+{
+    if (size == 0) {
+        return;
+    }
+    BlePreview preview{session, {}};
+    const auto count = std::min(size, preview.data.bytes.size());
+    std::memcpy(preview.data.bytes.data(), bytes, count);
+    preview.data.size = count;
+    preview.data.truncated = count < size;
+    xQueueOverwrite(blePreviews, &preview);
 }
 
 DashboardState dashboardState()

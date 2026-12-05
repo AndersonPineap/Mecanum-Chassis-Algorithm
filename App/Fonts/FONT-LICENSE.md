@@ -1,6 +1,6 @@
 # Connection display font
 
-`connection_font.cpp` embeds 27 glyphs from WenQuanYi Bitmap Song, 9 pt (12 pixels), compressed by [LEDFont](https://ledfont.botelvdong.com/). The generated font array uses the U8g2 font format.
+`connection_font.cpp` embeds 118 glyphs from WenQuanYi Bitmap Song, 9 pt (12 pixels), compressed by [LEDFont](https://ledfont.botelvdong.com/). The font covers printable ASCII and the OLED direction labels, using the U8g2 font format.
 
 Copyright 2004–2010, The WenQuanYi Project Board of Trustees and Qianqian Fang.
 

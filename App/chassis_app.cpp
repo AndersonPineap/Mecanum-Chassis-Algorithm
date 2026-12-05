@@ -2,6 +2,7 @@
 #include "chassis_control.hpp"
 #include "chassis_protocol.hpp"
 #include "connection_screen.hpp"
+#include "oled_debug_protocol.hpp"
 #include "tim.h"
 #include "usart.h"
 
@@ -35,6 +36,9 @@ constexpr bool reportRpm = wheels[0].countsPerWheelTurn && wheels[1].countsPerWh
 constexpr uint32_t encoderPeriodMs = 20;
 constexpr uint32_t reportPeriodMs = 200;
 constexpr uint32_t hc05ActivityMs = 2000;
+constexpr uint32_t hc05PreviewGapMs = 40;
+constexpr uint32_t oledDataHoldMs = 4000;
+constexpr uint32_t oledStopHoldMs = 700;
 
 struct EncoderState {
     bool ready = false;
@@ -53,7 +57,7 @@ struct WirelessReceiver {
 struct RxByte {
     uint8_t value;
     WirelessSource source;
-    uint32_t frameEndMs;
+    uint32_t receivedMs;
 };
 
 chassis::Wheels<EncoderState> encoders{};
@@ -69,6 +73,13 @@ bool espSeen = false;
 std::atomic<bool> hc05Received{false};
 uint32_t lastHc05Activity = 0;
 bool hc05Active = false;
+chassis::OledDebugData hc05Preview{};
+uint32_t hc05PreviewAt = 0;
+chassis::OledDebugData oledData{};
+chassis::OledDebugSource oledSource = chassis::OledDebugSource::hc05;
+uint32_t oledDataAt = 0;
+char oledDirection = 0;
+uint32_t oledStopAt = 0;
 
 std::array<RxByte, 128> rxRing{};
 std::atomic<unsigned> rxHead{0};
@@ -137,28 +148,64 @@ bool startTx(int size)
     return false;
 }
 
-void receiveFrame(std::string_view line, WirelessSource source, uint32_t frameEndMs)
+void publishOledData(const chassis::OledDebugData& data, chassis::OledDebugSource source, uint32_t at)
+{
+    if (data.size != 0 && (oledData.size == 0 || at - oledDataAt < 0x80000000u)) {
+        oledData = data;
+        oledSource = source;
+        oledDataAt = at;
+    }
+}
+
+void finishHc05Preview(bool jogFrame)
+{
+    if (!jogFrame) {
+        if (!hc05Preview.truncated && hc05Preview.size && hc05Preview.bytes[hc05Preview.size - 1] == '\r') {
+            --hc05Preview.size;
+        }
+        publishOledData(hc05Preview, chassis::OledDebugSource::hc05, hc05PreviewAt);
+    }
+    hc05Preview = {};
+}
+
+void expireHc05Frame(uint32_t now)
+{
+    if (hc05Preview.size && now - hc05PreviewAt >= hc05PreviewGapMs) {
+        finishHc05Preview(false);
+        receivers[static_cast<unsigned>(WirelessSource::hc05)].lines.reset();
+    }
+}
+
+bool receiveFrame(std::string_view line, WirelessSource source, uint32_t frameEndMs)
 {
     chassis::Jog jog;
     if (chassis::parseJog(line, jog)) {
         if (jog.direction == 'S') {
             stopMotion();
+            oledDirection = 'S';
+            oledStopAt = frameEndMs;
         } else if ((motionSource == WirelessSource::none || motionSource == source)
                    && HAL_GetTick() - frameEndMs < chassis::jogTimeoutMs) {
             manualJog.apply(jog, frameEndMs);
             motionSource = source;
+            oledDirection = jog.direction;
         }
-        return;
+        return true;
     }
 
     if (source != WirelessSource::esp) {
-        return;
+        return false;
     }
 
+    chassis::OledDebugData preview{};
+    if (chassis::parseOledDebugData(line, preview)) {
+        publishOledData(preview, chassis::OledDebugSource::ble, frameEndMs);
+        return false;
+    }
     if (chassis::parseWirelessStatus(line, espRadio)) {
         lastEspReport = frameEndMs;
         espSeen = true;
-        return;
+        return false;
     }
 
     uint32_t id = 0;
@@ -167,6 +214,7 @@ void receiveFrame(std::string_view line, WirelessSource source, uint32_t frameEn
         pendingPongs[(pongHead + pongCount) % pendingPongs.size()] = id;
         ++pongCount;
     }
+    return false;
 }
 
 void sampleEncoders(uint32_t now)
@@ -264,6 +312,8 @@ void recoverRx()
         return;
     }
     stopMotion();
+    oledDirection = 0;
+    hc05Preview = {};
     rxTail = rxHead.load();
     if (lost & lossBit(WirelessSource::esp)) {
         espSeen = false;
@@ -307,12 +357,28 @@ void ChassisApp_Run(void)
         const unsigned tail = rxTail;
         const auto byte = rxRing[tail];
         rxTail = (tail + 1) % rxRing.size();
-        receivers[static_cast<unsigned>(byte.source)].lines.feed(&byte.value, 1, [byte](std::string_view line) {
-            receiveFrame(line, byte.source, byte.frameEndMs);
+        const bool fromHc05 = byte.source == WirelessSource::hc05;
+        if (fromHc05) {
+            expireHc05Frame(byte.receivedMs);
+        }
+        const uint8_t parserByte = fromHc05 && byte.value == ';' ? '\n' : byte.value;
+        bool jogFrame = false;
+        auto& lines = receivers[static_cast<unsigned>(byte.source)].lines;
+        lines.feed(&parserByte, 1, [&](std::string_view line) {
+            jogFrame = receiveFrame(line, byte.source, byte.receivedMs);
         });
+        if (fromHc05) {
+            if (parserByte == '\n') {
+                finishHc05Preview(jogFrame);
+            } else {
+                hc05Preview.append(static_cast<char>(byte.value));
+                hc05PreviewAt = byte.receivedMs;
+            }
+        }
     }
     recoverRx();
     const uint32_t now = HAL_GetTick();
+    expireHc05Frame(now);
     updateMotion(now);
     sampleEncoders(now);
     serviceTx(now);
@@ -322,9 +388,23 @@ void ChassisApp_Run(void)
     }
     hc05Active = hc05Active && now - lastHc05Activity < hc05ActivityMs;
     espSeen = espSeen && now - lastEspReport < chassis::wirelessHeartbeatTimeoutMs;
+    chassis::OledDebugView debug{};
+    if (now - oledDataAt < oledDataHoldMs) {
+        debug.data = oledData.view();
+        debug.source = oledSource;
+        debug.truncated = oledData.truncated;
+    } else {
+        oledData = {};
+    }
+    if ((pwmReady && motionSource != WirelessSource::none)
+        || (oledDirection == 'S' && now - oledStopAt < oledStopHoldMs)) {
+        debug.direction = oledDirection;
+    } else {
+        oledDirection = 0;
+    }
     chassis::runConnectionDisplay(now, {
         hc05Active, espSeen, espSeen && espRadio.bleConnected, espSeen && espRadio.wifiConnected,
-    });
+    }, debug);
 }
 
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* uart)
@@ -342,11 +422,8 @@ extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* uart)
     if (next == rxTail) {
         rxLost.fetch_or(lossBit(source));
     } else {
-        uint8_t value = receivers[static_cast<unsigned>(source)].byte;
-        if (source == WirelessSource::hc05 && value == ';') {
-            value = '\n';
-        }
-        rxRing[head] = {value, source, value == '\n' ? HAL_GetTick() : 0};
+        const auto value = receivers[static_cast<unsigned>(source)].byte;
+        rxRing[head] = {value, source, HAL_GetTick()};
         rxHead = next;
     }
     startRx(source);

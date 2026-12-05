@@ -1,6 +1,7 @@
 #include "chassis_app.h"
 #include "check.hpp"
 #include "connection_screen.hpp"
+#include "oled_debug_protocol.hpp"
 #include "tim.h"
 #include "usart.h"
 
@@ -18,6 +19,10 @@ uint32_t tick = 1000;
 uint8_t* rxData = nullptr;
 uint8_t* hc05Data = nullptr;
 chassis::ConnectionStatus display{};
+std::string displayData;
+chassis::OledDebugSource displaySource{};
+char displayDirection = 0;
+bool displayTruncated = false;
 const uint8_t* txData = nullptr;
 uint16_t txSize = 0;
 unsigned startedPwm = 0;
@@ -188,6 +193,7 @@ void checkHc05Jog()
     runAt(1001);
     CHECK(htim1.compare == std::array<uint32_t, 4>{672, 672, 672, 672});
     CHECK(display == chassis::ConnectionStatus{true, false, false, false});
+    CHECK(displayDirection == 'F' && displayData.empty());
 
     feed("J,B,20\n");
     feed("J,F,21;", huart4);
@@ -200,6 +206,7 @@ void checkHc05Jog()
     CHECK(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET);
     runAt(1450);
     checkStopped();
+    CHECK(displayDirection == 0);
 
     feed("J,F,10\r\n", huart4);
     runAt(1451);
@@ -207,6 +214,7 @@ void checkHc05Jog()
     feed("J,S,0\n");
     runAt(1452);
     checkStopped();
+    CHECK(displayDirection == 'S');
 
     feed("J,B,5\n");
     runAt(1453);
@@ -237,11 +245,72 @@ void checkHc05Jog()
     checkStopped();
 }
 
+void checkOledPreview()
+{
+    using namespace std::string_view_literals;
+    feed("Hello", huart4);
+    runAt(1039);
+    CHECK(displayData.empty());
+    runAt(1040);
+    CHECK(displayData == "Hello" && displaySource == chassis::OledDebugSource::hc05);
+
+    // A BLE preview containing a complete motor command must still be display data.
+    chassis::OledDebugData data{};
+    constexpr auto payload = "J,F,10\n\0\xff"sv;
+    for (const char byte : payload) {
+        data.append(byte);
+    }
+    data.truncated = true;
+    chassis::OledDebugFrame frame{};
+    const auto length = chassis::encodeOledDebugData(frame, data);
+    feed(std::string_view(frame.data(), length));
+    runAt(1041);
+    CHECK(displayData == payload && displaySource == chassis::OledDebugSource::ble);
+    CHECK(displayDirection == 0 && displayTruncated);
+    checkStopped();
+
+    feed("D,0,Z0\nW,1,0\nPING,7\n");
+    runAt(1042);
+    CHECK(displayData == payload);
+    runAt(5040);
+    CHECK(displayData.empty());
+
+    feed(std::string(40, 'x') + "\r\n", huart4);
+    runAt(5041);
+    CHECK(displayData == std::string(chassis::oledDataCapacity, 'x') && displayTruncated);
+    checkStopped();
+
+    feed("J,Q,10", huart4);
+    runAt(5081);
+    CHECK(displayData == "J,Q,10" && displayDirection == 0);
+    checkStopped();
+    feed(";J,L,10;", huart4);
+    runAt(5082);
+    CHECK(displayDirection == 'L');
+    feed("J,S,0;", huart4);
+    runAt(5083);
+    CHECK(displayDirection == 'S');
+    checkStopped();
+
+    feed("Text without a terminator", huart4);
+    runAt(5123);
+    feed("J,Q,10;", huart4);
+    runAt(5124);
+    CHECK(displayData == "Text without a terminator" && displayDirection == 'Q');
+    feed("J,S,0;", huart4);
+    runAt(5125);
+    checkStopped();
+}
+
 } // namespace
 
-void chassis::runConnectionDisplay(uint32_t, ConnectionStatus status)
+void chassis::runConnectionDisplay(uint32_t, ConnectionStatus status, OledDebugView debug)
 {
     display = status;
+    displayData = debug.data;
+    displaySource = debug.source;
+    displayDirection = debug.direction;
+    displayTruncated = debug.truncated;
 }
 
 HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef* timer, uint32_t channel)
@@ -329,6 +398,8 @@ int main(int argc, char** argv)
         checkWirelessStatus();
     } else if (scenario == "hc05-jog") {
         checkHc05Jog();
+    } else if (scenario == "oled-preview") {
+        checkOledPreview();
     } else {
         checkApplication();
     }

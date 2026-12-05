@@ -59,9 +59,14 @@ void onBleReceive(const uint8_t* bytes, std::size_t size)
     if (session == 0) {
         return;
     }
+    submitBlePreview(session, bytes, size);
+    if (std::string_view(reinterpret_cast<const char*>(bytes), size).substr(0, 5) == "PING,") {
+        // A new diagnostic command can follow a plain write with no line ending.
+        bleLines.reset();
+    }
     bool queueFull = false;
     bleLines.feed(bytes, size, [&](std::string_view line) {
-        if (!submitLine({Link::ble, session}, line)) {
+        if (line.substr(0, 5) == "PING," && !submitLine({Link::ble, session}, line)) {
             queueFull = true;
         }
     });

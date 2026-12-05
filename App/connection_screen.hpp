@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string_view>
 
 #ifndef CHASSIS_OLED_SHOW_ESP32
 #define CHASSIS_OLED_SHOW_ESP32 0
@@ -24,6 +25,15 @@ struct ConnectionStatus {
     }
 };
 
+enum class OledDebugSource { hc05, ble };
+
+struct OledDebugView {
+    std::string_view data{};
+    OledDebugSource source = OledDebugSource::hc05;
+    char direction = 0;
+    bool truncated = false;
+};
+
 constexpr int oledWidth = 128;
 constexpr int oledHeight = 64;
 using OledFrame = std::array<std::uint8_t, oledWidth * oledHeight / 8>;
@@ -35,7 +45,8 @@ inline void setOledPixel(OledFrame& frame, int x, int y)
     }
 }
 
-void renderConnectionScreen(OledFrame& frame, ConnectionStatus status);
-void runConnectionDisplay(std::uint32_t now, ConnectionStatus status);
+void renderOledDebugScreen(OledFrame& frame, ConnectionStatus status, OledDebugView debug,
+                           std::uint32_t now);
+void runConnectionDisplay(std::uint32_t now, ConnectionStatus status, OledDebugView debug = {});
 
 } // namespace chassis

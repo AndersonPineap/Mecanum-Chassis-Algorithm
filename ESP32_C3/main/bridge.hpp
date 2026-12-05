@@ -47,6 +47,7 @@ struct SerialPage {
 
 void startBridge();
 bool submitLine(Peer peer, std::string_view line);
+void submitBlePreview(uint32_t session, const uint8_t* bytes, std::size_t size);
 DashboardState dashboardState();
 void copySerialPage(uint32_t after, SerialPage& page);
 void submitJog(chassis::Jog jog);
