@@ -25,3 +25,5 @@ add_executable(connection_screen_test connection_screen_test.cpp
 target_include_directories(connection_screen_test PRIVATE ../App fake_hal)
 target_compile_features(connection_screen_test PRIVATE cxx_std_17)
 add_test(NAME connection_screen COMMAND connection_screen_test)
+add_test(NAME connection_screen_hc05 COMMAND connection_screen_test hc05)
+add_test(NAME connection_screen_early_hc05 COMMAND connection_screen_test early-hc05)

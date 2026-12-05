@@ -11,6 +11,10 @@ constexpr uint32_t retryPeriodMs = 1000;
 constexpr uint32_t transferTimeoutMs = 5;
 constexpr std::size_t chunkSize = 16;
 constexpr std::size_t pageCount = oledHeight / 8;
+constexpr uint32_t minLoadingMs = 2 * oledStartupFrameIntervalMs;
+constexpr uint32_t blackHoldMs = 100;
+
+enum class StartupStage { firstFrame, intro, loading, fade, status };
 
 uint16_t address = 0;
 uint32_t lastProbe = 0;
@@ -18,9 +22,10 @@ bool probed = false;
 bool displayOn = false;
 bool screenKnown = false;
 bool framePending = false;
-bool animationStarted = false;
-bool animationComplete = false;
-uint32_t animationStart = 0;
+bool hc05WasHeard = false;
+StartupStage stage = StartupStage::firstFrame;
+uint32_t stageStart = 0;
+uint32_t spinnerAtFade = 0;
 uint32_t lastAnimationFrame = 0;
 ConnectionStatus displayed{};
 OledFrame frame{};
@@ -129,6 +134,8 @@ void serviceFrame()
 
 void runConnectionDisplay(uint32_t now, ConnectionStatus status)
 {
+    // Keep startup evidence from a single HC-05 byte even if its activity icon expires.
+    hc05WasHeard |= status.hc05Active;
     if (!address) {
         probeDisplay(now);
         return;
@@ -142,29 +149,52 @@ void runConnectionDisplay(uint32_t now, ConnectionStatus status)
         displayOn = write(address, on, sizeof(on));
         if (!displayOn) {
             address = 0;
-        } else if (!animationStarted) {
-            animationStarted = true;
-            animationStart = now;
+        } else if (stage == StartupStage::firstFrame) {
+            stage = StartupStage::intro;
+            stageStart = lastAnimationFrame = now;
         }
         return;
     }
 
-    const uint32_t elapsed = animationStarted ? now - animationStart : 0;
-    if (!animationComplete && elapsed < oledStartupDurationMs) {
-        if (!screenKnown || elapsed - lastAnimationFrame >= oledStartupFrameIntervalMs) {
-            renderOledStartupFrame(frame, elapsed);
-            lastAnimationFrame = elapsed;
-            beginFrame();
-        }
-        return;
+    bool redraw = !screenKnown;
+    uint32_t elapsed = now - stageStart;
+    if (stage == StartupStage::intro && elapsed >= oledStartupIntroMs) {
+        stage = StartupStage::loading;
+        stageStart = now;
+        elapsed = 0;
+        redraw = true;
+    } else if (stage == StartupStage::loading && elapsed >= minLoadingMs
+               && (hc05WasHeard || status.espOnline)) {
+        spinnerAtFade = elapsed;
+        stage = StartupStage::fade;
+        stageStart = now;
+        elapsed = 0;
+        redraw = true;
+    } else if (stage == StartupStage::fade && elapsed >= oledStartupFadeMs + blackHoldMs) {
+        stage = StartupStage::status;
+        redraw = true;
     }
 
-    if (!animationComplete || !screenKnown || !(displayed == status)) {
-        animationComplete = true;
+    if (stage == StartupStage::status) {
+        if (!redraw && displayed == status) {
+            return;
+        }
         renderConnectionScreen(frame, status);
         displayed = status;
-        beginFrame();
+    } else {
+        if (!redraw && now - lastAnimationFrame < oledStartupFrameIntervalMs) {
+            return;
+        }
+        switch (stage) {
+        case StartupStage::firstFrame: renderOledStartupFrame(frame, 0); break;
+        case StartupStage::intro: renderOledStartupFrame(frame, elapsed); break;
+        case StartupStage::loading: renderOledLoadingFrame(frame, elapsed); break;
+        case StartupStage::fade: renderOledLoadingFrame(frame, spinnerAtFade, elapsed); break;
+        case StartupStage::status: break;
+        }
+        lastAnimationFrame = now;
     }
+    beginFrame();
 }
 
 } // namespace chassis

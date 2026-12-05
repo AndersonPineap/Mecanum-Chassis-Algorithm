@@ -10,12 +10,12 @@ constexpr std::uint32_t outlineStartMs = 700;
 constexpr std::uint32_t liftMs = 800;
 constexpr std::uint32_t firstLetterMs = 1100;
 constexpr std::uint32_t letterIntervalMs = 125;
-constexpr std::uint32_t fadeStartMs = 2100;
-constexpr std::uint32_t fadeEndMs = 2520;
+constexpr std::uint32_t morphStartMs = 2100;
 constexpr int fullCoverage = 16;
 constexpr int cloudCenterX = oledWidth / 2;
 constexpr int cloudBaseY = 44;
 constexpr int cloudRise = 11;
+constexpr int cloudMiddle = -13;
 constexpr int cloudLeft = -25, cloudRight = 25, cloudTop = -26;
 
 struct Point { int x; int y; };
@@ -77,12 +77,13 @@ void drawPixel(OledFrame& frame, int x, int y, int coverage)
     }
 }
 
-void drawCloud(OledFrame& frame, int baseY, int coverage)
+void drawCloud(OledFrame& frame, int baseY, int coverage, int scale = 256)
 {
     for (int y = cloudTop; y <= 0; ++y) {
         for (int x = cloudLeft; x <= cloudRight; ++x) {
             if (cloudOutline(x, y)) {
-                drawPixel(frame, cloudCenterX + x, baseY + y, coverage);
+                drawPixel(frame, cloudCenterX + x * scale / 256,
+                          baseY + cloudMiddle + (y - cloudMiddle) * scale / 256, coverage);
             }
         }
     }
@@ -143,13 +144,8 @@ constexpr int letterAdvance = 12;
 constexpr int textLeft = (oledWidth - (static_cast<int>(wordLength) * letterAdvance - 2)) / 2;
 constexpr int textTop = 46;
 
-void drawWord(OledFrame& frame, std::uint32_t elapsed, int coverage)
+void drawWord(OledFrame& frame, std::size_t shown, int coverage)
 {
-    if (elapsed < firstLetterMs) {
-        return;
-    }
-    const std::size_t shown = std::min(wordLength,
-        static_cast<std::size_t>(1 + (elapsed - firstLetterMs) / letterIntervalMs));
     for (std::size_t letter = 0; letter < shown; ++letter) {
         const int left = textLeft + static_cast<int>(letter) * letterAdvance;
         for (int row = 0; row < 7; ++row) {
@@ -166,14 +162,33 @@ void drawWord(OledFrame& frame, std::uint32_t elapsed, int coverage)
     }
 }
 
+void drawSpinner(OledFrame& frame, std::uint32_t spinMs, int coverage)
+{
+    constexpr std::array<Point, 12> ring{{
+        {0, -11}, {6, -10}, {10, -6}, {11, 0}, {10, 6}, {6, 10},
+        {0, 11}, {-6, 10}, {-10, 6}, {-11, 0}, {-10, -6}, {-6, -10},
+    }};
+    constexpr int centerY = cloudBaseY - cloudRise + cloudMiddle;
+    const auto head = (spinMs / oledStartupFrameIntervalMs) % ring.size();
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        const auto age = (head + ring.size() - i) % ring.size();
+        const int radius = age == 0 ? 2 : age < 4 ? 1 : 0;
+        for (int y = -radius; y <= radius; ++y) {
+            for (int x = -radius; x <= radius; ++x) {
+                if (inCircle(x, y, radius)) {
+                    drawPixel(frame, cloudCenterX + ring[i].x + x, centerY + ring[i].y + y,
+                              coverage);
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 void renderOledStartupFrame(OledFrame& frame, std::uint32_t elapsedMs)
 {
     frame.fill(0);
-    if (elapsedMs >= fadeEndMs) {
-        return;
-    }
     if (elapsedMs < gatherMs) {
         drawParticles(frame, static_cast<int>(elapsedMs));
         if (elapsedMs >= outlineStartMs) {
@@ -183,11 +198,33 @@ void renderOledStartupFrame(OledFrame& frame, std::uint32_t elapsedMs)
         return;
     }
 
+    if (elapsedMs >= morphStartMs) {
+        const int morph = ease(static_cast<int>(std::min(elapsedMs, oledStartupIntroMs) - morphStartMs),
+                              oledStartupIntroMs - morphStartMs);
+        const int spinnerCoverage = fullCoverage * morph / 256;
+        drawCloud(frame, cloudBaseY - cloudRise, fullCoverage - spinnerCoverage, 256 - morph / 2);
+        drawSpinner(frame, 0, spinnerCoverage);
+        drawWord(frame, wordLength, fullCoverage);
+        return;
+    }
+
     const int rise = cloudRise * ease(elapsedMs - gatherMs, liftMs) / 256;
-    const int coverage = elapsedMs < fadeStartMs ? fullCoverage
-        : (fadeEndMs - elapsedMs) * fullCoverage / (fadeEndMs - fadeStartMs);
-    drawCloud(frame, cloudBaseY - rise, coverage);
-    drawWord(frame, elapsedMs, coverage);
+    drawCloud(frame, cloudBaseY - rise, fullCoverage);
+    if (elapsedMs >= firstLetterMs) {
+        const auto shown = 1 + (elapsedMs - firstLetterMs) / letterIntervalMs;
+        drawWord(frame, std::min(wordLength, static_cast<std::size_t>(shown)), fullCoverage);
+    }
+}
+
+void renderOledLoadingFrame(OledFrame& frame, std::uint32_t spinMs, std::uint32_t fadeMs)
+{
+    frame.fill(0);
+    if (fadeMs >= oledStartupFadeMs) {
+        return;
+    }
+    const int coverage = fullCoverage * (oledStartupFadeMs - fadeMs) / oledStartupFadeMs;
+    drawSpinner(frame, spinMs, coverage);
+    drawWord(frame, wordLength, coverage);
 }
 
 } // namespace chassis

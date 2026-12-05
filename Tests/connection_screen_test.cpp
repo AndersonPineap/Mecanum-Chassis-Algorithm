@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <string_view>
 
 I2C_HandleTypeDef hi2c1;
 
@@ -20,6 +21,8 @@ bool failData = false;
 bool dataFailed = false;
 
 constexpr chassis::ConnectionStatus online{true, true, true, false}, offline{};
+constexpr chassis::ConnectionStatus espOnly{false, true, false, false};
+constexpr chassis::ConnectionStatus hc05Only{true, false, false, false};
 
 bool pixel(const chassis::OledFrame& frame, int x, int y)
 {
@@ -56,13 +59,20 @@ void checkAnimation()
     CHECK(pixel(frame, 64, 33) && !pixel(frame, 64, 44));
     CHECK(litPixels(frame, 89, 46, 99, 60) > 0);
 
+    chassis::renderOledStartupFrame(frame, chassis::oledStartupIntroMs);
+    const auto morphEnd = frame;
+    chassis::renderOledLoadingFrame(frame, 0);
+    CHECK(frame == morphEnd);
+    const auto title = litPixels(frame, 0, 46);
+    chassis::renderOledLoadingFrame(frame, chassis::oledStartupFrameIntervalMs);
+    CHECK(frame != morphEnd && litPixels(frame, 0, 46) == title);
+
     const auto bright = litPixels(frame);
-    chassis::renderOledStartupFrame(frame, 2310);
+    chassis::renderOledLoadingFrame(frame, chassis::oledStartupFrameIntervalMs,
+                                   chassis::oledStartupFadeMs / 2);
     const auto half = litPixels(frame);
     CHECK(half > 0 && half < bright);
-    chassis::renderOledStartupFrame(frame, 2490);
-    CHECK(litPixels(frame) < half);
-    chassis::renderOledStartupFrame(frame, 2520);
+    chassis::renderOledLoadingFrame(frame, 0, chassis::oledStartupFadeMs);
     CHECK(litPixels(frame) == 0);
 }
 
@@ -76,11 +86,11 @@ void step(uint32_t& nowUs, chassis::ConnectionStatus status)
     nowUs += std::max(transferUs, 100u);
 }
 
-void checkDisplay(const chassis::OledFrame& active, const chassis::OledFrame& inactive)
+void checkDisplay(chassis::ConnectionStatus trigger, bool earlyHc05)
 {
     using chassis::runConnectionDisplay;
     hi2c1.busy = true;
-    runConnectionDisplay(0, offline);
+    runConnectionDisplay(0, earlyHc05 ? hc05Only : offline);
     CHECK(writes == 0);
     hi2c1.busy = false;
     runConnectionDisplay(999, offline);
@@ -97,33 +107,50 @@ void checkDisplay(const chassis::OledFrame& active, const chassis::OledFrame& in
     chassis::renderOledStartupFrame(firstFrame, 0);
     CHECK(enabled && received == firstFrame);
 
-    const auto animationStartUs = nowUs;
-    bool sawBlack = false;
-    while (nowUs < animationStartUs + 2900000) {
-        step(nowUs, online);
-        if (nowUs >= animationStartUs + 2450000 && nowUs < animationStartUs + 2650000
-            && received == chassis::OledFrame{}) {
-            sawBlack = true;
-        }
+    const auto introEnds = nowUs + 1000 * chassis::oledStartupIntroMs;
+    const auto waitUntil = introEnds + (earlyHc05 ? 95000 : 1500000);
+    while (nowUs < waitUntil) {
+        step(nowUs, offline);
     }
-    CHECK(sawBlack && received == active);
+    CHECK(pixel(received, 29, 46) && !pixel(received, 5, 16));
+    if (!earlyHc05) {
+        const auto waitingFrame = received;
+        const auto nextFrame = nowUs + 95000;
+        while (nowUs < nextFrame) {
+            step(nowUs, offline);
+        }
+        CHECK(received != waitingFrame && pixel(received, 29, 46) && !pixel(received, 5, 16));
+    }
+
+    const auto endingStatus = earlyHc05 ? offline : trigger;
+    const auto fadeDeadline = nowUs + 800000;
+    bool sawBlack = false;
+    while (nowUs < fadeDeadline) {
+        step(nowUs, endingStatus);
+        sawBlack |= received == chassis::OledFrame{};
+    }
+    chassis::OledFrame expected{};
+    chassis::renderConnectionScreen(expected, endingStatus);
+    CHECK(sawBlack && received == expected);
     const unsigned unchangedWrites = writes;
-    step(nowUs, online);
+    step(nowUs, endingStatus);
     CHECK(writes == unchangedWrites);
 
+    const auto changedStatus = earlyHc05 ? espOnly : offline;
     failData = true;
     const auto retryDeadline = nowUs + 250000;
     while (!dataFailed && nowUs < retryDeadline) {
-        step(nowUs, offline);
+        step(nowUs, changedStatus);
     }
     CHECK(dataFailed);
     failData = false;
-    step(nowUs, offline);
+    step(nowUs, changedStatus);
     CHECK(!enabled);
     while (!enabled && nowUs < retryDeadline) {
-        step(nowUs, offline);
+        step(nowUs, changedStatus);
     }
-    CHECK(enabled && received == inactive);
+    chassis::renderConnectionScreen(expected, changedStatus);
+    CHECK(enabled && received == expected);
 }
 
 } // namespace
@@ -173,6 +200,8 @@ HAL_StatusTypeDef HAL_I2C_Master_Transmit(I2C_HandleTypeDef* bus, uint16_t addre
 
 int main(int argc, char** argv)
 {
+    const std::string_view scenario = argc > 1 ? argv[1] : "esp";
+    CHECK(scenario == "esp" || scenario == "hc05" || scenario == "early-hc05");
     chassis::OledFrame active{}, inactive{};
     chassis::renderConnectionScreen(active, online);
     chassis::renderConnectionScreen(inactive, offline);
@@ -181,16 +210,25 @@ int main(int argc, char** argv)
     CHECK(std::count_if(active.begin(), active.end(), [](auto byte) { return byte != 0; }) > 250);
 
     checkAnimation();
-    checkDisplay(active, inactive);
+    checkDisplay(scenario == "esp" ? espOnly : hc05Only, scenario == "early-hc05");
 
-    if (argc == 2) {
-        std::ofstream preview(argv[1], std::ios::binary);
+    if (argc == 3) {
+        std::ofstream preview(argv[2], std::ios::binary);
         chassis::OledFrame animation{};
-        for (uint32_t t = 0; t < chassis::oledStartupDurationMs; t += 50) {
+        for (uint32_t t = 0; t < chassis::oledStartupIntroMs; t += 50) {
             chassis::renderOledStartupFrame(animation, t);
             preview.write(reinterpret_cast<const char*>(animation.data()), animation.size());
         }
-        preview.write(reinterpret_cast<const char*>(inactive.data()), inactive.size());
+        for (uint32_t t = 0; t < 1400; t += 50) {
+            chassis::renderOledLoadingFrame(animation, t);
+            preview.write(reinterpret_cast<const char*>(animation.data()), animation.size());
+        }
+        for (uint32_t t = 0; t < chassis::oledStartupFadeMs + 100; t += 50) {
+            chassis::renderOledLoadingFrame(animation, 1400, t);
+            preview.write(reinterpret_cast<const char*>(animation.data()), animation.size());
+        }
+        chassis::renderConnectionScreen(animation, espOnly);
+        preview.write(reinterpret_cast<const char*>(animation.data()), animation.size());
         CHECK(preview);
     }
 }
