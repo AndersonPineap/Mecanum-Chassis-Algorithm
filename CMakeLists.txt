@@ -47,6 +47,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/chassis_control.cpp
     App/connection_screen.cpp
     App/connection_display.cpp
+    App/oled_startup.cpp
     App/Fonts/connection_font.cpp
 )
 

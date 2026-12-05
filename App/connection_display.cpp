@@ -1,4 +1,5 @@
 #include "connection_screen.hpp"
+#include "oled_startup.hpp"
 #include "i2c.h"
 
 #include <algorithm>
@@ -9,15 +10,24 @@ namespace {
 constexpr uint32_t retryPeriodMs = 1000;
 constexpr uint32_t transferTimeoutMs = 5;
 constexpr std::size_t chunkSize = 16;
+constexpr std::size_t pageCount = oledHeight / 8;
 
 uint16_t address = 0;
 uint32_t lastProbe = 0;
 bool probed = false;
 bool displayOn = false;
-bool hasFrame = false;
+bool screenKnown = false;
+bool framePending = false;
+bool animationStarted = false;
+bool animationComplete = false;
+uint32_t animationStart = 0;
+uint32_t lastAnimationFrame = 0;
 ConnectionStatus displayed{};
 OledFrame frame{};
-std::size_t offset = frame.size();
+OledFrame screenContents{};
+std::size_t nextPage = 0;
+std::size_t offset = 0;
+std::size_t endOffset = 0;
 
 bool write(uint16_t device, uint8_t* bytes, std::size_t size)
 {
@@ -47,11 +57,72 @@ void probeDisplay(uint32_t now)
         if (write(target, init, sizeof(init))) {
             address = target;
             displayOn = false;
-            hasFrame = false;
-            offset = frame.size();
+            screenKnown = false;
+            framePending = false;
             return;
         }
     }
+}
+
+void setWindow(uint8_t firstColumn, uint8_t lastColumn, uint8_t firstPage, uint8_t lastPage)
+{
+    uint8_t window[] = {0x00, 0x21, firstColumn, lastColumn, 0x22, firstPage, lastPage};
+    if (!write(address, window, sizeof(window))) {
+        address = 0;
+    }
+}
+
+void beginFrame()
+{
+    framePending = true;
+    nextPage = 0;
+    offset = endOffset = 0;
+    if (!screenKnown) {
+        // OLED RAM can still contain the old screen when only the MCU is reset.
+        setWindow(0, oledWidth - 1, 0, pageCount - 1);
+        endOffset = frame.size();
+        nextPage = pageCount;
+    }
+}
+
+void serviceFrame()
+{
+    if (offset < endOffset) {
+        uint8_t packet[1 + chunkSize] = {0x40};
+        const std::size_t count = std::min(chunkSize, endOffset - offset);
+        std::copy_n(frame.data() + offset, count, packet + 1);
+        if (write(address, packet, count + 1)) {
+            offset += count;
+        } else {
+            address = 0;
+        }
+        return;
+    }
+
+    // Send a single changed span per page. The main loop handles one I2C
+    // transaction at a time, leaving time for the chassis and UART on the 100 kHz bus.
+    while (nextPage < pageCount) {
+        const auto page = nextPage++;
+        const auto pageStart = page * oledWidth;
+        auto first = pageStart;
+        auto last = pageStart + oledWidth;
+        while (first < last && frame[first] == screenContents[first]) {
+            ++first;
+        }
+        if (first == last) {
+            continue;
+        }
+        while (frame[last - 1] == screenContents[last - 1]) {
+            --last;
+        }
+        setWindow(first - pageStart, last - pageStart - 1, page, page);
+        offset = first;
+        endOffset = last;
+        return;
+    }
+    screenContents = frame;
+    screenKnown = true;
+    framePending = false;
 }
 
 } // namespace
@@ -62,41 +133,38 @@ void runConnectionDisplay(uint32_t now, ConnectionStatus status)
         probeDisplay(now);
         return;
     }
-
-    if (offset < frame.size()) {
-        // Service at most one short data transfer per chassis-loop iteration.
-        uint8_t packet[1 + chunkSize] = {0x40};
-        const std::size_t count = std::min(chunkSize, frame.size() - offset);
-        std::copy_n(frame.data() + offset, count, packet + 1);
-        if (write(address, packet, count + 1)) {
-            offset += count;
-        } else {
-            address = 0;
-        }
+    if (framePending) {
+        serviceFrame();
         return;
     }
-
-    if (hasFrame && !displayOn) {
+    if (screenKnown && !displayOn) {
         uint8_t on[] = {0x00, 0xaf};
         displayOn = write(address, on, sizeof(on));
         if (!displayOn) {
             address = 0;
+        } else if (!animationStarted) {
+            animationStarted = true;
+            animationStart = now;
         }
         return;
     }
-    if (hasFrame && displayed == status) {
+
+    const uint32_t elapsed = animationStarted ? now - animationStart : 0;
+    if (!animationComplete && elapsed < oledStartupDurationMs) {
+        if (!screenKnown || elapsed - lastAnimationFrame >= oledStartupFrameIntervalMs) {
+            renderOledStartupFrame(frame, elapsed);
+            lastAnimationFrame = elapsed;
+            beginFrame();
+        }
         return;
     }
 
-    uint8_t window[] = {0x00, 0x21, 0, oledWidth - 1, 0x22, 0, oledHeight / 8 - 1};
-    if (!write(address, window, sizeof(window))) {
-        address = 0;
-        return;
+    if (!animationComplete || !screenKnown || !(displayed == status)) {
+        animationComplete = true;
+        renderConnectionScreen(frame, status);
+        displayed = status;
+        beginFrame();
     }
-    renderConnectionScreen(frame, status);
-    displayed = status;
-    hasFrame = true;
-    offset = 0;
 }
 
 } // namespace chassis

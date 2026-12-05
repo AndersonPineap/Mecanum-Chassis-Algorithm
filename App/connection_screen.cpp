@@ -85,13 +85,6 @@ private:
     std::size_t position_ = 0;
 };
 
-void pixel(OledFrame& frame, int x, int y)
-{
-    if (x >= 0 && x < oledWidth && y >= 0 && y < oledHeight) {
-        frame[(y / 8) * oledWidth + x] |= 1u << (y % 8);
-    }
-}
-
 int drawGlyph(OledFrame& frame, int x, int baseline, char32_t character)
 {
     const auto glyph = findGlyph(character);
@@ -114,7 +107,7 @@ int drawGlyph(OledFrame& frame, int x, int baseline, char32_t character)
         do {
             position += blank;
             for (int end = position + ink; position < end && position < area; ++position) {
-                pixel(frame, x + position % width, top + position / width);
+                setOledPixel(frame, x + position % width, top + position / width);
             }
         } while (bits.read(1) && position < area);
     }
@@ -134,7 +127,7 @@ void badge(OledFrame& frame, int x, bool known, bool connected, const char32_t* 
         for (int row = 0; row < 7; ++row) {
             for (int column = 0; column < 7; ++column) {
                 if (connected || row == 0 || row == 6 || column == 0 || column == 6) {
-                    pixel(frame, x + column, 54 + row);
+                    setOledPixel(frame, x + column, 54 + row);
                 }
             }
         }
@@ -151,7 +144,7 @@ void renderConnectionScreen(OledFrame& frame, ConnectionStatus status)
     frame.fill(0);
     text(frame, 5, 13, U"连接指示");
     for (int x = 5; x < oledWidth - 5; ++x) {
-        pixel(frame, x, 16);
+        setOledPixel(frame, x, 16);
     }
     text(frame, 5, 32, U"HC-05");
     text(frame, 87, 32, status.hc05Active ? U"有数据" : U"无数据");

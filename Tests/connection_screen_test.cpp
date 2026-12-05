@@ -1,6 +1,7 @@
 #include "check.hpp"
 #include "connection_screen.hpp"
 #include "i2c.h"
+#include "oled_startup.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -10,15 +11,119 @@ I2C_HandleTypeDef hi2c1;
 namespace {
 
 chassis::OledFrame received{};
-std::size_t written = 0;
+std::size_t windowOffset = 0;
+std::size_t firstColumn = 0, lastColumn = 0, firstPage = 0, lastPage = 0;
 unsigned writes = 0;
-unsigned windows = 0;
+uint32_t transferUs = 0;
 bool enabled = false;
 bool failData = false;
+bool dataFailed = false;
+
+constexpr chassis::ConnectionStatus online{true, true, true, false}, offline{};
 
 bool pixel(const chassis::OledFrame& frame, int x, int y)
 {
     return (frame[(y / 8) * chassis::oledWidth + x] & (1u << (y % 8))) != 0;
+}
+
+unsigned litPixels(const chassis::OledFrame& frame, int x0 = 0, int y0 = 0,
+                   int x1 = chassis::oledWidth, int y1 = chassis::oledHeight)
+{
+    unsigned count = 0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            count += pixel(frame, x, y);
+        }
+    }
+    return count;
+}
+
+void checkAnimation()
+{
+    chassis::OledFrame frame{};
+    chassis::renderOledStartupFrame(frame, 0);
+    CHECK(litPixels(frame, 0, 0, 128, 9) > 0 && litPixels(frame, 0, 55) > 0);
+    CHECK(litPixels(frame, 15, 10, 113, 54) == 0);
+
+    chassis::renderOledStartupFrame(frame, 1000);
+    CHECK(litPixels(frame, 32, 17, 96, 45) > 200 && litPixels(frame, 0, 46) == 0);
+    CHECK(pixel(frame, 64, 44));
+    chassis::renderOledStartupFrame(frame, 1100);
+    CHECK(litPixels(frame, 29, 46, 39, 60) > 0 && litPixels(frame, 41, 46) == 0);
+    chassis::renderOledStartupFrame(frame, 1225);
+    CHECK(litPixels(frame, 41, 46, 51, 60) > 0 && litPixels(frame, 53, 46) == 0);
+    chassis::renderOledStartupFrame(frame, 1800);
+    CHECK(pixel(frame, 64, 33) && !pixel(frame, 64, 44));
+    CHECK(litPixels(frame, 89, 46, 99, 60) > 0);
+
+    const auto bright = litPixels(frame);
+    chassis::renderOledStartupFrame(frame, 2310);
+    const auto half = litPixels(frame);
+    CHECK(half > 0 && half < bright);
+    chassis::renderOledStartupFrame(frame, 2490);
+    CHECK(litPixels(frame) < half);
+    chassis::renderOledStartupFrame(frame, 2520);
+    CHECK(litPixels(frame) == 0);
+}
+
+void step(uint32_t& nowUs, chassis::ConnectionStatus status)
+{
+    transferUs = 0;
+    const unsigned before = writes;
+    const bool wasEnabled = enabled;
+    chassis::runConnectionDisplay(nowUs / 1000, status);
+    CHECK(writes - before <= (wasEnabled && enabled ? 1 : 2));
+    nowUs += std::max(transferUs, 100u);
+}
+
+void checkDisplay(const chassis::OledFrame& active, const chassis::OledFrame& inactive)
+{
+    using chassis::runConnectionDisplay;
+    hi2c1.busy = true;
+    runConnectionDisplay(0, offline);
+    CHECK(writes == 0);
+    hi2c1.busy = false;
+    runConnectionDisplay(999, offline);
+    CHECK(writes == 0);
+
+    received.fill(0xff); // A reset can leave previous pixels in the powered OLED.
+    uint32_t nowUs = 1000000;
+    step(nowUs, offline);
+    CHECK(writes == 2 && !enabled);
+    while (!enabled && nowUs < 1250000) {
+        step(nowUs, offline);
+    }
+    chassis::OledFrame firstFrame{};
+    chassis::renderOledStartupFrame(firstFrame, 0);
+    CHECK(enabled && received == firstFrame);
+
+    const auto animationStartUs = nowUs;
+    bool sawBlack = false;
+    while (nowUs < animationStartUs + 2900000) {
+        step(nowUs, online);
+        if (nowUs >= animationStartUs + 2450000 && nowUs < animationStartUs + 2650000
+            && received == chassis::OledFrame{}) {
+            sawBlack = true;
+        }
+    }
+    CHECK(sawBlack && received == active);
+    const unsigned unchangedWrites = writes;
+    step(nowUs, online);
+    CHECK(writes == unchangedWrites);
+
+    failData = true;
+    const auto retryDeadline = nowUs + 250000;
+    while (!dataFailed && nowUs < retryDeadline) {
+        step(nowUs, offline);
+    }
+    CHECK(dataFailed);
+    failData = false;
+    step(nowUs, offline);
+    CHECK(!enabled);
+    while (!enabled && nowUs < retryDeadline) {
+        step(nowUs, offline);
+    }
+    CHECK(enabled && received == inactive);
 }
 
 } // namespace
@@ -28,29 +133,39 @@ HAL_StatusTypeDef HAL_I2C_Master_Transmit(I2C_HandleTypeDef* bus, uint16_t addre
 {
     CHECK(bus == &hi2c1 && !bus->busy && timeout == 5);
     ++writes;
+    transferUs += (size + 1) * 90u + 20u; // Approximate 100 kHz I2C duration.
     if (address == 0x3c << 1) {
         return HAL_ERROR;
     }
     CHECK(address == 0x3d << 1 && size >= 2);
+    const auto columns = lastColumn - firstColumn + 1;
+    const auto windowSize = (lastPage - firstPage + 1) * columns;
     if (data[0] == 0x40) {
-        CHECK(size <= 17 && written + size - 1 <= received.size());
+        CHECK(size <= 17 && windowOffset + size - 1 <= windowSize);
         if (failData) {
+            dataFailed = true;
             return HAL_ERROR;
         }
-        std::copy_n(data + 1, size - 1, received.data() + written);
-        written += size - 1;
+        for (uint16_t i = 1; i < size; ++i, ++windowOffset) {
+            const auto page = firstPage + windowOffset / columns;
+            const auto column = firstColumn + windowOffset % columns;
+            received[page * chassis::oledWidth + column] = data[i];
+        }
     } else {
         CHECK(data[0] == 0x00);
         if (data[1] == 0xae) {
             enabled = false;
         } else if (data[1] == 0xaf) {
-            CHECK(written == received.size());
+            CHECK(windowOffset == windowSize);
             enabled = true;
         } else {
-            CHECK(size == 7 && data[1] == 0x21 && data[3] == 127 && data[4] == 0x22
-                  && data[5] == 0 && data[6] == 7);
-            ++windows;
-            written = 0;
+            CHECK(size == 7 && data[1] == 0x21 && data[4] == 0x22);
+            CHECK(data[2] <= data[3] && data[3] < 128 && data[5] <= data[6] && data[6] < 8);
+            firstColumn = data[2];
+            lastColumn = data[3];
+            firstPage = data[5];
+            lastPage = data[6];
+            windowOffset = 0;
         }
     }
     return HAL_OK;
@@ -58,8 +173,6 @@ HAL_StatusTypeDef HAL_I2C_Master_Transmit(I2C_HandleTypeDef* bus, uint16_t addre
 
 int main(int argc, char** argv)
 {
-    using chassis::runConnectionDisplay;
-    constexpr chassis::ConnectionStatus online{true, true, true, false}, offline{};
     chassis::OledFrame active{}, inactive{};
     chassis::renderConnectionScreen(active, online);
     chassis::renderConnectionScreen(inactive, offline);
@@ -67,39 +180,16 @@ int main(int argc, char** argv)
     CHECK(pixel(active, 8, 57) && !pixel(active, 66, 57)); // Solid BLE and hollow Wi-Fi.
     CHECK(std::count_if(active.begin(), active.end(), [](auto byte) { return byte != 0; }) > 250);
 
-    hi2c1.busy = true;
-    runConnectionDisplay(0, online);
-    CHECK(writes == 0);
-    hi2c1.busy = false;
-    runConnectionDisplay(999, online);
-    CHECK(writes == 0);
-    runConnectionDisplay(1000, online);
-    CHECK(writes == 2 && !enabled);
-    for (uint32_t now = 1001; now <= 1066; ++now) {
-        const unsigned before = writes;
-        runConnectionDisplay(now, online);
-        CHECK(writes == before + 1);
-    }
-    CHECK(enabled && windows == 1 && received == active);
-    const unsigned unchangedWrites = writes;
-    runConnectionDisplay(1067, online);
-    CHECK(writes == unchangedWrites);
-
-    runConnectionDisplay(1068, offline);
-    failData = true;
-    runConnectionDisplay(1069, offline);
-    CHECK(windows == 2 && written == 0);
-    failData = false;
-    runConnectionDisplay(2000, offline);
-    CHECK(!enabled);
-    for (uint32_t now = 2001; now <= 2066; ++now) {
-        runConnectionDisplay(now, offline);
-    }
-    CHECK(enabled && windows == 3 && received == inactive);
+    checkAnimation();
+    checkDisplay(active, inactive);
 
     if (argc == 2) {
         std::ofstream preview(argv[1], std::ios::binary);
-        preview.write(reinterpret_cast<const char*>(active.data()), active.size());
+        chassis::OledFrame animation{};
+        for (uint32_t t = 0; t < chassis::oledStartupDurationMs; t += 50) {
+            chassis::renderOledStartupFrame(animation, t);
+            preview.write(reinterpret_cast<const char*>(animation.data()), animation.size());
+        }
         preview.write(reinterpret_cast<const char*>(inactive.data()), inactive.size());
         CHECK(preview);
     }
