@@ -3,7 +3,13 @@
 #include <array>
 #include <cstdint>
 
+#ifndef CHASSIS_OLED_SHOW_ESP32
+#define CHASSIS_OLED_SHOW_ESP32 0
+#endif
+
 namespace chassis {
+
+inline constexpr bool oledShowEsp32 = CHASSIS_OLED_SHOW_ESP32 != 0;
 
 struct ConnectionStatus {
     bool hc05Active;

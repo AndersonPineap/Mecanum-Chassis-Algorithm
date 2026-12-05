@@ -134,6 +134,9 @@ void serviceFrame()
 
 void runConnectionDisplay(uint32_t now, ConnectionStatus status)
 {
+    if constexpr (!oledShowEsp32) {
+        status = {status.hc05Active, false, false, false};
+    }
     // Keep startup evidence from a single HC-05 byte even if its activity icon expires.
     hc05WasHeard |= status.hc05Active;
     if (!address) {

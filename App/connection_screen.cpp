@@ -146,12 +146,18 @@ void renderConnectionScreen(OledFrame& frame, ConnectionStatus status)
     for (int x = 5; x < oledWidth - 5; ++x) {
         setOledPixel(frame, x, 16);
     }
-    text(frame, 5, 32, U"HC-05");
-    text(frame, 87, 32, status.hc05Active ? U"有数据" : U"无数据");
-    text(frame, 5, 48, U"ESP32-C3");
-    text(frame, 99, 48, status.espOnline ? U"在线" : U"离线");
-    badge(frame, 5, status.espOnline, status.bleConnected, U"BLE");
-    badge(frame, 63, status.espOnline, status.wifiConnected, U"WiFi");
+    const auto* hc05Status = status.hc05Active ? U"有数据" : U"无数据";
+    if constexpr (oledShowEsp32) {
+        text(frame, 5, 32, U"HC-05");
+        text(frame, 87, 32, hc05Status);
+        text(frame, 5, 48, U"ESP32-C3");
+        text(frame, 99, 48, status.espOnline ? U"在线" : U"离线");
+        badge(frame, 5, status.espOnline, status.bleConnected, U"BLE");
+        badge(frame, 63, status.espOnline, status.wifiConnected, U"WiFi");
+    } else {
+        text(frame, 49, 35, U"HC-05");
+        text(frame, 46, 53, hc05Status);
+    }
 }
 
 } // namespace chassis

@@ -109,15 +109,16 @@ void checkDisplay(chassis::ConnectionStatus trigger, bool earlyHc05)
 
     const auto introEnds = nowUs + 1000 * chassis::oledStartupIntroMs;
     const auto waitUntil = introEnds + (earlyHc05 ? 95000 : 1500000);
+    const auto waitingStatus = chassis::oledShowEsp32 ? offline : espOnly;
     while (nowUs < waitUntil) {
-        step(nowUs, offline);
+        step(nowUs, waitingStatus);
     }
     CHECK(pixel(received, 29, 46) && !pixel(received, 5, 16));
     if (!earlyHc05) {
         const auto waitingFrame = received;
         const auto nextFrame = nowUs + 95000;
         while (nowUs < nextFrame) {
-            step(nowUs, offline);
+            step(nowUs, waitingStatus);
         }
         CHECK(received != waitingFrame && pixel(received, 29, 46) && !pixel(received, 5, 16));
     }
@@ -135,8 +136,12 @@ void checkDisplay(chassis::ConnectionStatus trigger, bool earlyHc05)
     const unsigned unchangedWrites = writes;
     step(nowUs, endingStatus);
     CHECK(writes == unchangedWrites);
+    if constexpr (!chassis::oledShowEsp32) {
+        step(nowUs, {endingStatus.hc05Active, true, true, true});
+        CHECK(writes == unchangedWrites && received == expected);
+    }
 
-    const auto changedStatus = earlyHc05 ? espOnly : offline;
+    const auto changedStatus = earlyHc05 ? hc05Only : offline;
     failData = true;
     const auto retryDeadline = nowUs + 250000;
     while (!dataFailed && nowUs < retryDeadline) {
@@ -200,14 +205,24 @@ HAL_StatusTypeDef HAL_I2C_Master_Transmit(I2C_HandleTypeDef* bus, uint16_t addre
 
 int main(int argc, char** argv)
 {
-    const std::string_view scenario = argc > 1 ? argv[1] : "esp";
+    const std::string_view scenario = argc > 1 ? argv[1] : "hc05";
     CHECK(scenario == "esp" || scenario == "hc05" || scenario == "early-hc05");
+    CHECK(scenario != "esp" || chassis::oledShowEsp32);
     chassis::OledFrame active{}, inactive{};
     chassis::renderConnectionScreen(active, online);
     chassis::renderConnectionScreen(inactive, offline);
     CHECK(active != inactive && pixel(active, 5, 16));
-    CHECK(pixel(active, 8, 57) && !pixel(active, 66, 57)); // Solid BLE and hollow Wi-Fi.
-    CHECK(std::count_if(active.begin(), active.end(), [](auto byte) { return byte != 0; }) > 250);
+    if constexpr (chassis::oledShowEsp32) {
+        CHECK(pixel(active, 8, 57) && !pixel(active, 66, 57)); // Solid BLE and hollow Wi-Fi.
+        CHECK(std::count_if(active.begin(), active.end(), [](auto byte) { return byte != 0; }) > 250);
+    } else {
+        chassis::OledFrame hc05Frame{};
+        chassis::renderConnectionScreen(hc05Frame, hc05Only);
+        CHECK(active == hc05Frame);
+        CHECK(litPixels(active, 49, 22, 80, 38) > 0);
+        CHECK(litPixels(active, 46, 41, 82, 54) > 0);
+        CHECK(litPixels(active, 0, 58) == 0);
+    }
 
     checkAnimation();
     checkDisplay(scenario == "esp" ? espOnly : hc05Only, scenario == "early-hc05");
@@ -227,7 +242,7 @@ int main(int argc, char** argv)
             chassis::renderOledLoadingFrame(animation, 1400, t);
             preview.write(reinterpret_cast<const char*>(animation.data()), animation.size());
         }
-        chassis::renderConnectionScreen(animation, espOnly);
+        chassis::renderConnectionScreen(animation, scenario == "esp" ? espOnly : hc05Only);
         preview.write(reinterpret_cast<const char*>(animation.data()), animation.size());
         CHECK(preview);
     }
