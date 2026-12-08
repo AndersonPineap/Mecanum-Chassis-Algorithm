@@ -26,7 +26,6 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "chassis_app.h"
-#include "startup_clock.h"
 
 /* USER CODE END Includes */
 
@@ -79,7 +78,6 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-  StartupClock_Begin();
 
   /* USER CODE END Init */
 
@@ -87,7 +85,6 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-  StartupClock_End();
 
   /* USER CODE END SysInit */
 
@@ -176,11 +173,7 @@ void SystemClock_Config(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  if (StartupClock_TryHsiFallback())
-  {
-    /* Resume the CubeMX clock setup with the internal oscillator feeding the PLL. */
-    return;
-  }
+  /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
   while (1)
   {

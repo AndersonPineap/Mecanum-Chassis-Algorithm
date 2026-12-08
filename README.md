@@ -107,7 +107,7 @@ STM32 上电或松开 NRST 复位键后，OLED 播放 **Kumori** 动画。画面
 - 每次预览前 28 字节，超出显示范围时标题出现 `+`。可打印 ASCII 直接显示，二进制与非 ASCII 数据以十六进制显示。最近的数据保留约 4 秒。
 - 被 STM32 接受的点动命令优先显示前后箭头、左右横移箭头、旋转、单轮或停车图标。动作结束后回到仍有效的数据预览或等待动画。
 
-STM32 启动时优先使用外部 8 MHz 时钟。若外部时钟起振超时，启动代码改用片内 16 MHz 时钟驱动 PLL，标称系统时钟仍为 168 MHz，继续初始化 OLED 和其他外设。
+STM32 使用 PH0/PH1 的外部 8 MHz 晶振（HSE）驱动 PLL，系统时钟为 168 MHz。若晶振起振超时，固件停在 `Error_Handler`，OLED 还未初始化。上板确认时可用 ST-Link 查看 `RCC_CR.HSERDY = 1`、`RCC_PLLCFGR.PLLSRC = 1` 和 `RCC_CFGR.SWS = 0b10`，这表示系统正在使用由 HSE 驱动的 PLL。
 
 需要在等待界面恢复 ESP32-C3 的连接标志时，把 `App/connection_screen.hpp` 中的 `CHASSIS_OLED_SHOW_ESP32` 改为 `1` 并重新构建 STM32 固件。这个开关只影响等待页的 C3、BLE、Wi-Fi 状态标志，BLE 数据仍会出现在调试界面。
 
@@ -142,6 +142,10 @@ cmake --build --preset Release
 ```
 
 ## 版本记录
+
+### v0.5.7 · 2026-12-08 · Dot Kumo
+
+- 恢复 STM32 由外部 8 MHz 晶振启动，撤销临时的 HSI 回退。系统时钟继续使用 168 MHz。
 
 ### v0.5.6 · 2026-12-06 · Dot Kumo
 
