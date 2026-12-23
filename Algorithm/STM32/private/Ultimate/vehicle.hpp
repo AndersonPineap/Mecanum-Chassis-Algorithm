@@ -30,15 +30,16 @@ inline Tuning vehicleTuning() {
     t.reverseSamples=3;
     for(unsigned i=0;i<4;++i) {
         auto& g=t.wheel[i];
-        g.kp=0.25f;
-        g.ki=0.35f;
+        // 2026-12-24 oil-paper log: RF lag removed at kp=0.30/ki=0.45.
+        g.kp=0.30f;
+        g.ki=0.45f;
         g.rise=50.0f;
         g.fall=100.0f;
         if(i==2) {
-            // LB single phase feedforward from 2026-12-23 steady sweep plus
-            // ground-load compensation observed in 2026-12-23 ground runs.
-            g.positive={3.0f,0.34f};
-            g.negative={3.0f,0.34f};
+            // LB single phase open-loop feedforward. 2026-12-24 oil-paper log showed
+            // LB still 2-6 rpm slow at 50 rpm; raised from {3.0, 0.34}.
+            g.positive={3.2f,0.38f};
+            g.negative={3.2f,0.38f};
         } else {
             // LF/RF/RB: 30 RPM forward/reverse bench loops settled at 13-14%.
             g.positive={7.0f,0.20f};
@@ -46,8 +47,9 @@ inline Tuning vehicleTuning() {
         }
     }
     t.singlePhaseLB=true;
-    // Second-round PD gains after ground tests showed heading correction too weak.
-    t.pd={0.8f,0.15f};
+    // 2026-12-24 oil-paper logs: residual heading error 0.6-1.0 deg with yaw output
+    // still <=4.1% (limit 12%). Raise angle to 2.2; keep rate 0.20 for 2 dps jitter.
+    t.pd={2.2f,0.20f};
     t.maxCorrection=12.0f;
     t.settledDps=2.0f;
     t.settleMs=100;
