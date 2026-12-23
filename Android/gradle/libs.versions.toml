@@ -1,0 +1,11 @@
+[versions]
+agp = "9.5.3"
+junit = "4.13.2"
+junitVersion = "1.1.5"
+[libraries]
+test-runner = { module = "androidx.test:runner", version = "1.6.2" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+

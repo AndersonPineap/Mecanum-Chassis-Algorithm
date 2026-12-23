@@ -1,0 +1,11 @@
+build/
+build-*/
+mx.scratch/
+!.settings
+/ESP32/sdkconfig
+/ESP32/sdkconfig.old
+/ESP32/managed_components/
+/ESP32/.vscode/
+/ESP32/build-report.log
+__pycache__/
+/STM32/CMakeUserPresets.json

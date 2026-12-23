@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>DriverBoard · 传感器监测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f7;color:#162d3b;font:16px/1.6 "Microsoft YaHei",sans-serif}
+main{max-width:950px;margin:auto;padding:24px 16px}header,section,details{margin-bottom:16px}
+section,details{background:white;border:1px solid #dae1e5;border-radius:14px;padding:18px}
+h1,h2,p{margin:0 0 8px}h1{font-size:26px}h2{font-size:18px}p,small{color:#476173;font-size:14px}
+button{cursor:pointer;border:0;border-radius:8px;background:#006961;color:white;padding:9px 15px;font:inherit;margin:4px 6px 4px 0}
+button:disabled{opacity:.45;cursor:default}button+button{background:#345468}summary{cursor:pointer;font-weight:bold}
+.line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;justify-content:space-between}
+.tag{color:#006961;font-weight:bold}.warn{color:#b34219;font-weight:bold}
+strong{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{padding:9px;text-align:right;border-bottom:1px solid #e2e9ed}
+td:first-child,th:first-child{text-align:left}th{font-weight:500;font-size:14px;color:#476173}
+td:nth-child(3){color:#006961;font-weight:bold;font-size:20px}
+textarea{width:100%;margin-top:10px;background:#f5f8fa;border:1px solid #c5d2da;border-radius:6px;padding:10px}
+</style>
+<main>
+<header><div class="tag">DriverBoard　/　HSI</div><h1>传感器监测</h1>
+<p>先关闭其他串口助手，使用桌面版 Edge 或 Chrome 打开本文件。选择板载 CH340，115200 8N1。页面只读取串口数据。粘贴日志可离线查看。</p>
+<div class="line"><div><button id="openPort">连接串口</button><button id="closePort" disabled>断开</button></div><span id="status" role="status">等待数据</span></div>
+<div id="message" class="warn"></div></header>
+<section><div class="line"><h2>主控状态</h2><span id="time">—</span></div>
+<div class="line"><span id="post">等待校零数据</span><span id="links">—</span></div>
+<div id="bus">等待 I²C 启动记录</div>
+<div id="reason" class="warn"></div>
+<div class="line"><span id="fault">故障　—</span><span id="first">首发　—</span><span id="standby">STBY　—</span></div></section>
+<section><div class="line"><h2>IMU · 水平转动</h2><span id="ready">—</span></div>
+<div class="line"><strong id="rate">— °/s</strong><span id="range">—</span><button id="resetRange">重新记录峰值</button></div>
+<p>俯视车身，顺时针应为正，逆时针应为负。校零完成前和有故障时不显示角速度。数值来自 Y 行。</p></section>
+<section><div class="line"><h2>四路编码器</h2><button id="baseline" disabled>以当前计数为起点</button></div>
+<p id="baseNote">第一条 V2 行自动设为起点。每次只转一轮，转动轮毂或输出轴，其他三轮保持静止。</p>
+<div style="overflow:auto"><table><thead><tr><th>轮位</th><th>RPM</th><th>计数差</th><th>原始累计值</th><th>PWM</th></tr></thead>
+<tbody id="wheels"></tbody></table></div>
+<p>每圈 1664 仅适用于当前假设的 13 PPR、32 倍减速、四倍计数和直连输出。先用实际整圈计数确认。负向经过零点时已自动处理回绕。</p></section>
+<details><summary>粘贴串口日志</summary>
+<p>按时间顺序粘贴完整的 V2 行，可夹带 Y、POST 和 BUS 行。一次粘贴覆盖上次记录，按第一条和最后一条有效 V2 行计算差值。选取同一次上电、同一方向转动前后的记录。正反转一起粘贴会得到净变化。</p>
+<textarea id="log" rows="5" placeholder="V2,MONITOR,……"></textarea><button id="parse">分析日志</button></details>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const put=(id,text)=>{el(id).textContent=text};
+const names=["左前 LF","右前 RF","左后 LB","右后 RB"];
+const rows=names.map(name=>{
+  const r=el("wheels").insertRow();
+  for(const s of [name,"—","—","—","—"])r.insertCell().textContent=s;
+  return r.cells;
+});
+let port, reader, run=false, last, base, count, yaw, low, high, lastArrival,post,cal;
+function clearRange(){low=Infinity;high=-Infinity;put("range","等待新样本")}
+function clearAll(){
+  put("reason","");
+  put("bus","等待 I²C 启动记录");el("bus").className="";
+  cal=null;post=null;put("post","等待校零数据");put("links","—");el("post").className="";
+  last=base=yaw=null;count=lastArrival=0;clearRange();put("message","");
+  for(const r of rows)for(let j=1;j<=4;j++)r[j].textContent="—";
+  put("time","—");put("ready","—");put("rate","— °/s");put("fault","故障　—");
+  put("first","首发　—");put("standby","STBY　—");el("baseline").disabled=true;
+}
+const hex=n=>n.toString(16).toUpperCase().padStart(8,"0");
+const signed=n=>n>0?"+"+n:String(n);
+function accept(line){
+  const sample=/^CAL,(?:DriverBoard|PCB3),([0-9]+),([01]),([0-9]{1,3}),([0-9]+)$/.exec(line.trim());
+  if(sample && +sample[3]<=100){cal=sample;return}
+  const bus=/^BUS,(?:DriverBoard|PCB3),([01]),([01]),([01]),([0-9]),([01])$/.exec(line.trim());
+  if(bus){
+    const recovered=bus[1]==="0"||bus[2]==="0"||bus[3]==="1"||bus[4]!=="0";
+    const label=bus[5]==="0"?"未就绪":recovered?"已恢复":"正常";
+    put("bus","I²C 启动时"+label+"　初始 SCL "+bus[1]+"　SDA "+bus[2]+"　BUSY "+bus[3]+"　恢复时钟 "+bus[4]+" 个");
+    el("bus").className=bus[5]==="0"?"warn":"";
+    return;
+  }
+  const boot=/^POST,(?:DriverBoard|PCB3),(WAIT|PASS|FAIL),([01]),([01]),([01]),([01])$/.exec(line.trim());
+  if(boot){post=boot;return}
+  const start=line.search(/V2,(?:MONITOR|BENCH|RACE),|Y,-?\d+,/);
+  if(start<0)return;
+  const f=line.slice(start).trim().split(",");
+  const y=f[0]==="Y",off=y?1:2;
+  if(f.length!==(y?4:29)||!f.slice(off).every(v=>/^-?\d+$/.test(v)))return;
+  const v=f.map((s,i)=>i<off?s:Number(s));
+  if(y){
+    if(!last||!last[9]||last[4]||v[1]<last[2]||v[1]-last[2]>250)return;
+    yaw={at:v[1],rate:v[3]/100};low=Math.min(low,yaw.rate);high=Math.max(high,yaw.rate);
+    return;
+  }
+  if(last&&v[2]<last[2]){
+    clearAll();put("message","发现时间回退，已重新计数。请确认主控是否复位。");
+  }
+  if(!v[9]||v[4]){yaw=null;clearRange()}
+  if(!base)base=v;
+  last=v;count++;lastArrival=Date.now();
+}
+function render(){
+  if(!last)return;
+  const live=run&&port,stale=live&&Date.now()-lastArrival>600;
+  const validCal=cal && Math.abs(last[2]-Number(cal[1]))<1000 && !stale;
+  put("post",validCal?(+cal[2]?"IMU 校零 "+cal[3]+"/100":"IMU 无新鲜数据"):"等待校零数据");
+  put("links",post?"旧版启动记录 "+post[1]:"只读监测");
+  const v=last;
+  let reason="";
+  if((v[4]&128)&&(v[26]&0x10000000)){
+    reason="检测到软件复位，保护已锁定。若刚烧录完，请保持执行器断开，按一次 NRST 后静置 5 秒。";
+  }else if(v[5]===2048&&v[28]===12000&&(v[4]&2048)){
+    reason="IMU 在第 12 秒未就绪，保护已锁定。检查 CAL 的数据新鲜度和静止样本数。";
+  }else if(v[5]===2048&&v[28]===3000&&(v[4]&2048)){
+    reason=v[9]?"IMU 在 3 秒截止时未就绪，后来已恢复。保护仍锁定，复位后请先静置再翻页。":
+      "IMU 在 3 秒截止时未就绪。先看 I²C 启动记录，再检查传感器和静止校零情况。";
+  }
+  put("reason",reason);
+  put("status",(stale?"数据中断，显示最后一帧":live?"实时接收":"历史数据")+" · "+count+" 帧 V2");
+  el("status").className=stale?"warn":"tag";
+  put("time",last[1]+" · 主控时间 "+v[2]+" ms");
+  put("fault","当前故障 "+hex(v[4]));el("fault").className=v[4]?"warn":"tag";
+  put("first","首发 "+hex(v[5]));
+  const unsafe=v[6]||v[8]||v.slice(14,18).some(Boolean);
+  put("standby","STBY "+v[6]+(unsafe?" · 检查输出，暂停手转":""));
+  el("standby").className=unsafe?"warn":"";
+  put("ready",v[9]?"IMU 就绪":"IMU 未就绪");el("ready").className=v[9]?"tag":"warn";
+  const valid=yaw&&!stale&&Math.abs(v[2]-yaw.at)<=250;
+  put("rate",(valid?signed(yaw.rate.toFixed(2)):"—")+" °/s");
+  if(low<=high)put("range","最小 "+low.toFixed(2)+"　最大 "+high.toFixed(2)+" °/s");
+  for(let i=0;i<4;i++){
+    const vals=[v[18+i],signed((v[22+i]-base[22+i])|0),v[22+i],v[14+i]];
+    vals.forEach((val,j)=>rows[i][j+1].textContent=String(val));
+  }
+  put("baseNote","起点 "+base[2]+" ms · 已记录 "+((v[2]-base[2])/1000).toFixed(1)+" 秒。每次只转一轮。");
+  el("baseline").disabled=!live||stale||!!unsafe;
+}
+el("resetRange").onclick=clearRange;
+el("baseline").onclick=()=>{if(last){base=last;render()}};
+el("parse").onclick=()=>{
+  if(run)return;
+  clearAll();for(const line of el("log").value.split(/\r?\n/))accept(line);
+  if(!last){put("status","未找到完整的 V2 行");return}
+  if(count<2)put("message","只有一条记录，无法判断计数变化。");
+  render();
+};
+el("closePort").onclick=async()=>{run=false;if(reader)await reader.cancel().catch(()=>{})};
+el("openPort").onclick=async()=>{
+  if(!navigator.serial){put("message","此浏览器不支持串口，可改用粘贴日志。");return}
+  clearAll();put("status","请选择 CH340");el("openPort").disabled=el("parse").disabled=true;
+  let timer;
+  try{
+    port=await navigator.serial.requestPort();
+    await port.open({baudRate:115200,dataBits:8,stopBits:1,parity:"none",flowControl:"none"});
+    run=true;el("closePort").disabled=false;put("status","已连接，等待 DriverBoard 遥测");
+    timer=setInterval(render,100);
+    reader=port.readable.getReader();const dec=new TextDecoder();let pending="";
+    while(run){
+      const {value,done}=await reader.read();if(done)break;
+      const lines=(pending+dec.decode(value,{stream:true})).split("\n");
+      pending=lines.pop().slice(-512);
+      for(const line of lines)accept(line);
+    }
+  }catch(e){put("message","串口未连接或已中断。请确认选中 CH340，且其他助手已关闭。"+e.message)}
+  finally{
+    run=false;clearInterval(timer);
+    if(reader)reader.releaseLock();reader=null;
+    if(port)await port.close().catch(()=>{});port=null;
+    el("openPort").disabled=el("parse").disabled=false;el("closePort").disabled=true;
+    if(last)render();else put("status","未连接");
+  }
+};
+</script>
+</html>

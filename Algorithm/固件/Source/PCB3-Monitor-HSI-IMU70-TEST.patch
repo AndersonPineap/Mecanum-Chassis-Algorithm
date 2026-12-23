@@ -1,0 +1,234 @@
+--- a/App/board.cpp
++++ b/App/board.cpp
+@@ -5,7 +5,8 @@
+ namespace pcb3 {
+ namespace {
+ Controller chassis;
+-unsigned page;
++static_assert(PCB3_MODE==int(Mode::Monitor),"Diagnostics require Monitor");
++unsigned page=2;
+ uint32_t sampled, previous[4];
+ TIM_HandleTypeDef* const encoder[]={&htim2,&htim3,&htim4,&htim5};
+ 
+--- a/App/hardware.hpp
++++ b/App/hardware.hpp
+@@ -28,6 +28,7 @@
+ void discardInput(uint8_t port=0);
+ void receive(Controller& c);
+ void report(const Controller& c);
++int describeImu(char* out,unsigned size,const Controller& c,uint32_t now);
+ void reportYaw(const Controller& c,uint32_t now);
+ void panel(const Controller& c,unsigned page);
+ void pollImu(Controller& c);
+--- a/App/panel.cpp
++++ b/App/panel.cpp
+@@ -16,9 +16,21 @@
+ 
+ // A single foreground bus owner. Only the HAL transport runs in the IRQ.
+ // Never reuse a transfer buffer until completion or peripheral reset.
+-enum class Job { Idle, Identify, Wake, Setup, Enable, Verify, Sample, Display };
++enum class Job { Idle, Identify, Wake, Setup, Enable, Verify, Sample, Display, Alt };
++constexpr const char* names[]={"IDLE","ID","WAKE","SETUP","ENABLE","VERIFY","SAMPLE","OLED","ALT"};
++struct {
++    char primary[6]="WAIT", alt[6]="SKIP";
++    const char* step="BOOT";
++    const char* result="WAIT";
++    unsigned error=0, status=0, samples=0, config=0, filter=0;
++} diag;
++const char* transport(bool late,unsigned error) {
++    if(late) return "TIME";
++    return error==HAL_I2C_ERROR_AF?"NACK":"ERROR";
++}
+ struct {
+     Job active=Job::Idle, next=Job::Identify;
++    uint8_t id=0;
+     uint32_t started=0, sensorAt=0, delay=100, checked=0, fresh=0, screenAt=0;
+     bool screenReady=false;
+     unsigned block=0;
+@@ -43,9 +55,11 @@
+     bus.sensorAt=now;
+     bus.delay=500;
+ }
+-// RM-MPU-6000A-00 rev 4.2, registers 25-28. 200 Hz, 42 Hz gyro LPF,
+-// +/-500 deg/s and +/-2 g. Poll data ready with each 100 Hz burst.
+-constexpr std::array<uint8_t,4> settings{4,3,8,0};
++// RM-MPU-6000A-00 regs 25-28, RM-MPU-6500A-00 regs 25-29.
++// 200 Hz, gyro filter 3, +/-500 deg/s and +/-2 g. Only the 6500
++// has ACCEL_CONFIG2 at 0x1d. Verify its low-pass setting on every check.
++constexpr std::array<uint8_t,5> settings{4,3,8,0,3};
++unsigned configSize() { return bus.id==0x70 ? 5u : 4u; }
+ bool startSensor() {
+     auto* d=bus.bytes.data();
+     auto read=[d](uint8_t reg,uint16_t n) {
+@@ -55,15 +69,35 @@
+         return HAL_I2C_Mem_Write_IT(&hi2c1,mpu,reg,I2C_MEMADD_SIZE_8BIT,d,n)==HAL_OK;
+     };
+     switch(bus.active) {
++    case Job::Alt: return HAL_I2C_Mem_Read_IT(&hi2c1,0x69<<1,0x75,I2C_MEMADD_SIZE_8BIT,d,1)==HAL_OK;
+     case Job::Identify: return read(0x75,1);
+     case Job::Wake: d[0]=1; d[1]=0; return write(0x6b,2);
+     case Job::Setup:
+-        std::copy(settings.begin(),settings.end(),d);
+-        return write(0x19,settings.size());
++        std::copy_n(settings.begin(),configSize(),d);
++        return write(0x19,configSize());
+     case Job::Enable: d[0]=0; d[1]=1; return write(0x37,2);
+-    case Job::Verify: return read(0x19,settings.size());
++    case Job::Verify: return read(0x19,configSize());
+     case Job::Sample: return read(0x3a,bus.bytes.size());
+     default: return false;
++    }
++}
++void alternate(uint32_t now) {
++    bus.next=Job::Alt;
++    bus.sensorAt=now;
++    bus.delay=5;
++}
++void transferFailed(Controller& c,uint32_t now,Job job,const char* reason,unsigned err) {
++    retrySensor(c,now);
++    if(job==Job::Alt) {
++        std::snprintf(diag.alt,sizeof diag.alt,"%s",reason);
++        return;
++    }
++    diag.step=names[unsigned(job)];
++    diag.result=reason;
++    diag.error=err;
++    if(job==Job::Identify) {
++        std::snprintf(diag.primary,sizeof diag.primary,"%s",reason);
++        alternate(now);
+     }
+ }
+ void complete(Controller& c,uint32_t now) {
+@@ -73,7 +107,8 @@
+     __DMB();
+     const Job job=bus.active;
+     bus.active=Job::Idle;
+-    const bool ok=!late && !hi2c1.ErrorCode && !hi2c1.XferCount;
++    const unsigned err=hi2c1.ErrorCode;
++    const bool ok=!late && !err && !hi2c1.XferCount;
+     if(late) {
+         // Abort a stalled transaction. No DMA and no actuator calls in callbacks.
+         HAL_NVIC_DisableIRQ(I2C1_EV_IRQn);
+@@ -85,19 +120,39 @@
+         if(!ok) bus.screenReady=false;
+         return;
+     }
+-    if(!ok) { retrySensor(c,now); return; }
++    if(!ok) { transferFailed(c,now,job,transport(late,err),err); return; }
++    if(job==Job::Alt) {
++        std::snprintf(diag.alt,sizeof diag.alt,"%02X",unsigned(bus.bytes[0]));
++        retrySensor(c,now);
++        return;
++    }
++    diag.step=names[unsigned(job)];
++    diag.error=0;
++    diag.result="OK";
+     bus.sensorAt=bus.started;
+     bus.delay=0;
+     switch(job) {
+     case Job::Identify:
+-        if(bus.bytes[0]!=0x68) retrySensor(c,now);
+-        else bus.next=Job::Wake;
++        std::snprintf(diag.primary,sizeof diag.primary,"%02X",unsigned(bus.bytes[0]));
++        bus.id=bus.bytes[0];
++        if(bus.id!=0x68 && bus.id!=0x70) {
++            diag.result="BAD ID";
++            retrySensor(c,now);
++            alternate(now);
++        } else {
++            std::snprintf(diag.alt,sizeof diag.alt,"SKIP");
++            bus.next=Job::Wake;
++        }
+         break;
+     case Job::Wake: bus.next=Job::Setup; bus.delay=100; break;
+     case Job::Setup: bus.next=Job::Enable; break;
+     case Job::Enable: bus.next=Job::Verify; bus.fresh=now; break;
+     case Job::Verify:
+-        if(!std::equal(settings.begin(),settings.end(),bus.bytes.begin())) {
++        diag.config=0;
++        for(unsigned i=0;i<4;++i) diag.config=(diag.config<<8)|bus.bytes[i];
++        diag.filter=bus.id==0x70 ? bus.bytes[4] : 0;
++        if(!std::equal(settings.begin(),settings.begin()+configSize(),bus.bytes.begin())) {
++            diag.result="MISMATCH";
+             retrySensor(c,now);
+             break;
+         }
+@@ -109,8 +164,12 @@
+         // A timestamp from the start of the burst never adds queueing time to
+         // its lifetime. A valid read alone cannot make a stale sample fresh.
+         c.imu.observe(bus.started,bus.bytes,c.still>=3 && !c.unlocked && !c.busy(),c.gyroSign);
+-        if(c.imu.stamp()==bus.started) bus.fresh=bus.started;
+-        if(now-bus.fresh>=ImuSensor::timeoutMs) retrySensor(c,now);
++        diag.status=bus.bytes[0];
++        if(c.imu.stamp()==bus.started) { bus.fresh=bus.started; ++diag.samples; }
++        if(now-bus.fresh>=ImuSensor::timeoutMs) {
++            diag.result="STALE";
++            retrySensor(c,now);
++        }
+         else if(now-bus.checked>=100) bus.next=Job::Verify;
+         else bus.delay=10;
+         break;
+@@ -162,22 +221,18 @@
+         row(6,c.still>=3?"WHEELS STILL":"CHECK MOTION");
+     } else {
+         const auto& imu=c.imu;
+-        row(1,imu.ready(now)?"MPU6050 OK":imu.failed(now)?"IMU FAULT":"KEEP STILL");
++        row(0,"IMU TEST HSI MONITOR");
++        std::snprintf(buf,sizeof buf,"68 %s   69 %s",diag.primary,diag.alt); row(1,buf);
++        std::snprintf(buf,sizeof buf,"%s %s",diag.step,diag.result); row(2,buf);
+         if(imu.ready(now)) {
+-            std::snprintf(buf,sizeof buf,"CW DPS X10 %6d",int(imu.rate()*10));
+-            row(2,buf);
+-            std::snprintf(buf,sizeof buf,"BIAS DPS X100 %5d",int(imu.bias()*100));
+-            row(3,buf);
++            std::snprintf(buf,sizeof buf,"CW DPS X10 %6d",int(imu.rate()*10)); row(3,buf);
++            std::snprintf(buf,sizeof buf,"BIAS DPS X100 %5d",int(imu.bias()*100)); row(4,buf);
+         } else {
+-            std::snprintf(buf,sizeof buf,"CAL %3u OF %u",imu.progress(),ImuSensor::zeroSamples);
+-            row(2,buf);
+-        }
+-        std::snprintf(buf,sizeof buf,"AGE MS %lu",(unsigned long)(now-imu.stamp()));
+-        row(4,buf);
+-        std::snprintf(buf,sizeof buf,"RESET %08lX",(unsigned long)resetReason);
+-        row(5,buf);
+-        std::snprintf(buf,sizeof buf,"FIRST %08lX",(unsigned long)c.first);
+-        row(6,buf);
++            std::snprintf(buf,sizeof buf,"ERR %04X STATUS %02X",diag.error,diag.status); row(3,buf);
++            std::snprintf(buf,sizeof buf,"CFG %08X A2 %02X",diag.config,diag.filter); row(4,buf);
++        }
++        std::snprintf(buf,sizeof buf,"CAL %u AGE %lu",imu.progress(),(unsigned long)(now-imu.stamp())); row(5,buf);
++        std::snprintf(buf,sizeof buf,"%s N %u",imu.ready(now)?"READY":"WAIT",diag.samples); row(6,buf);
+     }
+     std::snprintf(buf,sizeof buf,"FAULT %08lX",(unsigned long)c.faults);
+     row(7,buf);
+@@ -226,6 +281,11 @@
+     }
+ }
+ }
++int describeImu(char* out,unsigned size,const Controller& c,uint32_t now) {
++    return std::snprintf(out,size,"IMU,%lu,68=%s,69=%s,%s %s,ERR=%04X,STATUS=%02X,CFG=%08X,A2=%02X,CAL=%u,AGE=%lu,N=%u,STILL=%u,FAULT=%08lX\n",
++        (unsigned long)now,diag.primary,diag.alt,diag.step,diag.result,diag.error,diag.status,
++        diag.config,diag.filter,c.imu.progress(),(unsigned long)(now-c.imu.stamp()),diag.samples,unsigned(c.still),(unsigned long)c.faults);
++}
+ void pollImu(Controller& c) {
+     static bool initialized;
+     if(!initialized) { enableBusIrqs(); initialized=true; }
+@@ -236,7 +296,7 @@
+     bus.active=bus.next;
+     if(!startSensor()) {
+         bus.active=Job::Idle;
+-        retrySensor(c,now);
++        transferFailed(c,now,bus.next,"START",hi2c1.ErrorCode);
+     }
+ }
+ void panel(const Controller& c,unsigned page) {
+--- a/App/serial.cpp
++++ b/App/serial.cpp
+@@ -189,5 +189,7 @@
+         (unsigned long)c.counter[2],(unsigned long)c.counter[3],(unsigned long)resetReason,
+         (unsigned long)c.stamp,(unsigned long)c.snapshot.at);
+     if(n>0 && unsigned(n)<sizeof line) send(2,reinterpret_cast<const uint8_t*>(line),n);
++    const int m=describeImu(line,sizeof line,c,now);
++    if(m>0 && unsigned(m)<sizeof line) send(2,reinterpret_cast<const uint8_t*>(line),m);
+ }
+ } // namespace pcb3

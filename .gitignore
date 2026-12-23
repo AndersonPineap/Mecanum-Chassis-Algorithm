@@ -1,0 +1,22 @@
+# 仓库只收录算法源码、私有标定/密钥、固件 HEX 和调试记录。
+# 以下目录不属于本仓库的源码范围，保留在本地工作区。
+/.agents/
+/.easyeda/
+/.screenshots/
+/3DModel_Design/
+/Code Review/
+/Hardware_Design/
+/归档废案/
+/AGENTS.md
+
+# 构建产物和 IDE 缓存
+**/build/
+**/build-*/
+**/.gradle/
+**/.idea/
+**/.kotlin/
+**/local.properties
+**/__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
