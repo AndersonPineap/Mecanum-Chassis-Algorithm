@@ -16,6 +16,7 @@ class MainActivity:Activity() {
     var pair=Pairing()
     var profile=Profile()
     var bt=false
+    var gripContinuous=false
     var pilot:Pilot?=null
     var note="请配置车辆"
     private var radio:Radio?=null
@@ -33,6 +34,7 @@ class MainActivity:Activity() {
         window.setDecorFitsSystemWindows(false)
         storage=Storage(this)
         runCatching { profile=storage.profile(); pair=storage.pair() }.onFailure { note="请检查本地配置" }
+        gripContinuous=storage.gripContinuous()
         deck=Deck(this)
         val root=FrameLayout(this)
         root.setBackgroundColor(0xff0a111b.toInt())
@@ -150,6 +152,7 @@ class MainActivity:Activity() {
             val p=pilot
             if(radio!=null && p==null && time-started>30000) lost("连接超时")
             if(p!=null) {
+                p.auto=panel==null
                 if(p.failed || p.status==null && time-started>5000) lost("主控无有效应答")
                 else if(time>=due) pump()
             }
@@ -174,8 +177,12 @@ class MainActivity:Activity() {
             }.show()
     }
     fun settings() {
-        if(panel!=null || pilot?.driving==true || pilot?.pending==UNLOCK) return
+        if(panel!=null) return
         deck.cancelAll()
+        pilot?.let { p ->
+            p.auto=false
+            if(p.driving || p.pending==UNLOCK) p.stop(now())
+        }
         panel=Settings(this).also{it.show()}
     }
     fun update(p:Profile,credentials:Pairing=pair) {

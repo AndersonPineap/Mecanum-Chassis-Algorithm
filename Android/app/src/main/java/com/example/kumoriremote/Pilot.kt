@@ -29,6 +29,8 @@ class Pilot(val source:Int,key:ByteArray,val profile:Profile,val send:(ByteArray
     private var configAttempted=false
     var driving=false
         private set
+    var auto=true
+    private var lastAuto=0L
     var error=""
         private set
     var failed=false
@@ -109,6 +111,10 @@ class Pilot(val source:Int,key:ByteArray,val profile:Profile,val send:(ByteArray
         if(!matched && s.mine && !s.armed && !s.testing && s.still && s.fault==0 && !configAttempted) {
             configAttempted=true
             command(CONFIG,now); return
+        }
+        if(auto && !driving && pending<0 && s.mode==1 && s.mine && s.still && s.fault==0 && matched && !s.testing && now-lastAuto>=180) {
+            if(s.remaining==0) { lastAuto=now; command(BEGIN,now); return }
+            if(!s.armed) { lastAuto=now; command(UNLOCK,now); return }
         }
         when {
             driving && s.armed && matched -> tx(INPUT,now,input.drive())

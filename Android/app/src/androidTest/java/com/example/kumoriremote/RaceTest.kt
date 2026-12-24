@@ -22,7 +22,7 @@ class RaceTest {
         val ctx=inst.targetContext
         val store=Storage(ctx)
         val pair=Pairing("AVD",key="000102030405060708090a0b0c0d0e0f")
-        require(store.pair().ssid in listOf("","AVD"))
+        require(store.pair().ssid in listOf("","AVD","KumoriCar"))
         store.save(pair)
         assertEquals(pair,store.pair())
         val a=inst.startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
@@ -49,22 +49,10 @@ class RaceTest {
             }
         }
         fun tap(p:Pair<Int,Int>) { touch(0,p); touch(1,p) }
-        val auth=450 to 345
-        waitFor("sync"){a.pilot?.ready==true}
-        Thread.sleep(150)
-        tap(auth)
-        Thread.sleep(150)
-        assertEquals(0,a.pilot?.status?.remaining)
-        touch(0,auth)
-        Thread.sleep(2100)
-        touch(1,auth)
-        waitFor("licensed"){(a.pilot?.status?.remaining?:0)>0 && a.pilot?.driving==false}
-        Thread.sleep(100)
-        tap(auth)
         waitFor("unlocked"){a.pilot?.driving==true}
         Thread.sleep(120)
         val left=210 to 202
-        val right=750 to 140
+        val right=681 to 142
         touch(0,left)
         touch(261,left,right)
         Thread.sleep(160)
@@ -78,32 +66,29 @@ class RaceTest {
         waitFor("manual"){a.pilot?.status?.action==0}
         assertNull(a.pilot!!.input.combo)
         touch(3,right)
-        waitFor("locked"){a.pilot?.driving==false && a.pilot?.ready==true}
-        assertTrue(a.pilot!!.status!!.remaining>0)
+        touch(0,left)
+        Thread.sleep(100)
+        assertTrue(a.pilot!!.input.r>0)
+        touch(3,left)
+        assertEquals(0,a.pilot!!.input.r)
+        waitFor("re-unlocked"){a.pilot?.driving==true}
         val prior=a.pilot!!.sid
         Thread.sleep(150)
-        tap(auth)
-        waitFor("second unlock"){a.pilot?.driving==true}
-        Thread.sleep(100)
         touch(0,left)
         inst.runOnMainSync { inst.callActivityOnPause(a) }
         assertNull(a.pilot)
         Thread.sleep(300)
         inst.runOnMainSync { inst.callActivityOnResume(a) }
-        waitFor("locked after returning"){a.pilot?.ready==true && a.pilot?.sid!=prior}
-        assertFalse(a.pilot!!.driving)
+        waitFor("unlocked after returning"){a.pilot?.driving==true && a.pilot?.sid!=prior}
         assertEquals(0,a.pilot!!.input.r)
-        assertTrue(a.pilot!!.status!!.remaining>0)
-        inst.runOnMainSync { a.pilot!!.command(END,now()) }
-        waitFor("end"){a.pilot?.status?.remaining==0}
         inst.runOnMainSync { a.settings() }
         waitFor("opened settings"){a.panel?.isShowing==true}
-        Thread.sleep(700)
-        waitFor("fresh synchronized calibration"){a.pilot?.ready==true}
+        waitFor("locked in settings"){a.pilot?.ready==true}
         inst.runOnMainSync { a.test(1,10) }
         waitFor("trial"){a.pilot?.status?.testing==true}
         waitFor("trial timeout"){a.pilot?.ready==true && a.pilot?.input?.trial==0}
         inst.runOnMainSync { a.panel?.dismiss() }
+        waitFor("unlocked after settings"){a.pilot?.driving==true}
     }
 }
 

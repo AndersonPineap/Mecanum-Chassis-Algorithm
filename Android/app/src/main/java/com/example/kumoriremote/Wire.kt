@@ -95,13 +95,14 @@ data class Profile(
     val reverse:Int=0,val low:Int=30,val high:Int=150,val open:Int=60,val shut:Int=115,
     val caps:List<Int> = listOf(25,50,75),val turns:List<Int> = listOf(20,35,55),
     val curve:Int=180,val lqr:Boolean=false,
-    val combos:List<Combo> = listOf(Combo("夹取",listOf(Step(grip=115), Step(lift=25,ms=300))))
+    val combos:List<Combo> = listOf(Combo("夹取",listOf(Step(grip=115), Step(lift=25,ms=300)))),
+    val gripRate:Int=60
 ) {
     fun validate():Profile {
         require(neutralA in 1300..1700 && neutralB in 1300..1700 && maxA in 1..100 && maxB in 1..100)
         require(reverse in 0..7 && low in 0..179 && high in low+1..180 && open in low..high && shut in low..high && open!=shut)
         for(v in listOf(caps,turns)) require(v.size==3 && v[0] in 1..100 && v[1] in v[0]..100 && v[2] in v[1]..100)
-        require(curve in 100..300 && combos.size<=12)
+        require(curve in 100..300 && gripRate in 1..360 && combos.size<=12)
         for(c in combos) {
             require(c.name.isNotBlank() && c.name.length<=12 && c.steps.size in 1..24)
             for(s in c.steps) require(s.lift in -100..100 && s.spin in -100..100 &&

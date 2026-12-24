@@ -73,7 +73,7 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
         }
         val header=row(root)
         state.setTextColor(mint); state.textSize=15f; add(header,state,4f)
-        button("停止并锁定",header,0xffd93646.toInt()){app.stop()}
+        button("停止",header,0xffd93646.toInt()){app.stop()}
         button("返回驾驶",header){dismiss()}
         val menu=row(root)
         tabs.forEachIndexed{i,v-> options+=button(v,menu){page(i)} }
@@ -160,7 +160,7 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
         }
     }
     private fun servos() {
-        label("连续舵机停转脉宽 1300–1700 μs，限速 1–100%。先保存，等待同步后再进入试动。")
+        label("连续舵机停转脉宽 1300–1700 μs，限速 1–100%。夹爪连续速度用于主页“连续”模式：按住张开/夹紧每秒转动设定角度。先保存，等待同步后再进入试动。")
         val a=row()
         val na=field(a,"升降中位 μs",p.neutralA); val ma=field(a,"升降限速 %",p.maxA)
         val ra=check(a,"升降反向",p.reverse and 1!=0)
@@ -170,11 +170,13 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
         val r=row()
         val min=field(r,"夹爪最小 °",p.low); val max=field(r,"最大 °",p.high)
         val open=field(r,"张开 °",p.open); val shut=field(r,"夹紧 °",p.shut)
-        val rc=check(r,"夹爪反向",p.reverse and 4!=0)
+        val g=row()
+        val rate=field(g,"夹爪连续速度 °/s · 1–360",p.gripRate)
+        val rc=check(g,"夹爪反向",p.reverse and 4!=0)
         button("保存舵机校准",color=mint){
             val mask=listOf(ra,rb,rc).mapIndexed{i,c-> if(c.isChecked)1 shl i else 0}.sum()
             save(p.copy(neutralA=na.num(),neutralB=nb.num(),maxA=ma.num(),maxB=mb.num(),reverse=mask,
-                low=min.num(),high=max.num(),open=open.num(),shut=shut.num()))
+                low=min.num(),high=max.num(),open=open.num(),shut=shut.num(),gripRate=rate.num()))
         }
     }
     private fun editor(index:Int,c:Combo) {

@@ -25,12 +25,12 @@ fun Profile.json():JSONObject {
         .put("liftLimit",maxA).put("spinLimit",maxB).put("inverted",reverse)
         .put("minAngle",low).put("maxAngle",high).put("open",open).put("close",shut)
         .put("translation",JSONArray(caps)).put("rotation",JSONArray(turns)).put("curve",curve)
-        .put("lqr",lqr).put("actions",items)
+        .put("lqr",lqr).put("gripRate",gripRate).put("actions",items)
 }
 fun parseProfile(text:String):Profile {
     val reader=org.json.JSONTokener(text)
     val j=reader.nextValue() as JSONObject
-    require(reader.nextClean()=='\u0000' && j.num("format")==1 && j.length()==15)
+    require(reader.nextClean()=='\u0000' && j.num("format")==1 && (j.length()==15 || j.length()==16))
     val items=j.getJSONArray("actions")
     val combos=(0 until items.length()).map {i->
         val c=items.getJSONObject(i)
@@ -45,12 +45,14 @@ fun parseProfile(text:String):Profile {
     return Profile(j.num("liftNeutralUs"),j.num("spinNeutralUs"),j.num("liftLimit"),j.num("spinLimit"),
         j.num("inverted"),j.num("minAngle"),j.num("maxAngle"),j.num("open"),j.num("close"),
         j.getJSONArray("translation").ints(),j.getJSONArray("rotation").ints(),j.num("curve"),
-        j.get("lqr") as Boolean,combos).validate()
+        j.get("lqr") as Boolean,combos,if(j.has("gripRate")) j.num("gripRate") else 60).validate()
 }
 class Storage(ctx:Context) {
     private val prefs=ctx.getSharedPreferences("car",Context.MODE_PRIVATE)
     fun profile()=prefs.getString("profile",null)?.let(::parseProfile)?:Profile()
     fun save(p:Profile) { prefs.edit().putString("profile",p.validate().json().toString()).apply() }
+    fun gripContinuous()=prefs.getBoolean("gripContinuous",false)
+    fun saveGripContinuous(v:Boolean) { prefs.edit().putBoolean("gripContinuous",v).apply() }
     private fun secret():SecretKey {
         val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return store.getKey("pcb3",null) as? SecretKey ?:
@@ -71,6 +73,8 @@ class Storage(ctx:Context) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE,secret(),GCMParameterSpec(128,data.copyOf(12)))
         val a=JSONArray(String(cipher.doFinal(data,12,data.size-12)))
-        return Pairing(a.getString(0),a.getString(1),a.getString(2),a.getString(3))
+        val d=Pairing()
+        val p=Pairing(a.getString(0),a.getString(1),a.getString(2),a.getString(3))
+        return p.copy(ssid=p.ssid.ifBlank{d.ssid},password=p.password.ifBlank{d.password},key=p.key.ifBlank{d.key})
     }
 }

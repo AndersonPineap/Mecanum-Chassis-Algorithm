@@ -24,7 +24,6 @@ class Deck(val app:MainActivity):View(app) {
     private val fingers=mutableMapOf<Int,Touch>()
     private val separator=RectF(10f,61f,890f,62f)
     private val middle=RectF(299f,73f,601f,389f)
-    private val progress=RectF()
     private val zones=linkedMapOf<String,RectF>()
     private var gear=0
     private var choice=0
@@ -32,12 +31,13 @@ class Deck(val app:MainActivity):View(app) {
     private val controls get()=pilot?.input
     private val profile get()=app.profile
     private val live get()=pilot?.driving==true
-    private var dx=0f; private var dy=0f; private var ax=0f; private var ay=0f
+    private var dx=0f; private var dy=0f
+    private var lastGrip=0L
     private val sx get()=width/900f
     private val sy get()=height/400f
     private fun held(k:String)=fingers.values.any{it.key==k && it.valid}
     fun cancelAll() {
-        fingers.clear(); dx=0f; dy=0f; ax=0f; ay=0f
+        fingers.clear(); dx=0f; dy=0f
         controls?.reset()
         invalidate()
     }
@@ -45,7 +45,22 @@ class Deck(val app:MainActivity):View(app) {
         if(!live && fingers.values.any{it.key in motion}) cancelAll()
         val turn=fingers.values.firstOrNull{it.valid && it.key in setOf("left","right")}
         if(live && turn!=null) controls?.yaw=turnSpeed(turn)
+        if(live && app.gripContinuous) stepGrip()
         invalidate()
+    }
+    private fun stepGrip() {
+        val c=controls?:return
+        val t=now()
+        val hold=fingers.values.firstOrNull{it.valid && (it.key=="open"||it.key=="shut")}
+        if(hold==null) { lastGrip=0; return }
+        if(lastGrip==0L) { lastGrip=t; return }
+        val dt=((t-lastGrip)/1000.0).coerceAtMost(0.1)
+        lastGrip=t
+        val target=if(hold.key=="open") profile.open else profile.shut
+        val current=c.grip.takeIf{it!=HOLD}?:pilot?.status?.grip?.takeIf{it!=HOLD}?:profile.open
+        val step=profile.gripRate*dt
+        val next=if(target>current) minOf(current+step,target.toDouble()) else maxOf(current-step,target.toDouble())
+        c.grip=next.roundToInt().coerceIn(profile.low,profile.high)
     }
     private fun turnSpeed(t:Touch)=((0.22+0.78*((now()-t.start)/850.0).coerceIn(0.0,1.0))*
         profile.turns[gear]).roundToInt().coerceAtLeast(1)*(if(t.key=="left")-1 else 1)
@@ -100,7 +115,7 @@ class Deck(val app:MainActivity):View(app) {
             !s.still -> "等待停稳"
             s.mode==2 -> "台架 · 已锁定"
             s.mode==0 -> "只读监测"
-            else -> "已锁定"
+            else -> "正在解锁…"
         }
         label("KUMORI",58f,28f,20f,mint)
         key("wifi",115,6,73,46,"Wi-Fi",true,if(!app.bt)line else panel,if(!app.bt)mint else sub)
@@ -108,13 +123,18 @@ class Deck(val app:MainActivity):View(app) {
         label(message,367f,22f,16f,if(active)mint else gold,172f)
         label(if(s==null)"PCB3   /   V2" else "${p.rtt} ms   ·   "+if(profile.lqr)"LQR" else "PD",367f,42f,12f,sub)
         label(if(t==null)"--:--" else "%02d:%02d".format(t/60,t%60),509f,29f,25f)
-        key("end",570,6,92,46,"结束本轮",!active && t!=null && t>0 && p?.ready==true)
-        key("settings",668,6,68,46,"设置",!active)
-        key("stop",743,5,149,49,"停止并锁定",true,red,Color.WHITE,19f)
+        key("settings",668,6,68,46,"设置",true)
+        key("stop",743,5,149,49,"停止",true,red,Color.WHITE,19f)
         box(separator,line)
         label("底盘  /  平移",148f,82f,16f,mint)
-        label("↑ 升降   /   转盘 →",752f,82f,16f,gold)
-        stick("drive",148f,dx,dy,mint); stick("arm",752f,ax,ay,gold)
+        label("升降   /   转盘",752f,82f,16f,gold)
+        stick("drive",148f,dx,dy,mint)
+        key("up",614,96,135,80,"↑ 上升",active,panel,gold,20f)
+        key("down",755,96,135,80,"↓ 下降",active,panel,gold,20f)
+        key("spinL",614,184,135,80,"↶ 左旋",active,panel,gold,20f)
+        key("spinR",755,184,135,80,"右旋 ↷",active,panel,gold,20f)
+        key("gripmode",614,272,276,40,"夹爪模式："+if(app.gripContinuous)"连续" else "快速",true,
+            if(app.gripContinuous)gold else panel,if(app.gripContinuous)base else gold,15f)
         box(middle,0xff101c2a.toInt(),18f)
         listOf("精调","常规","快速").forEachIndexed { i,v->
             key("g$i",309+96*i,83,90,43,v+" "+profile.caps[i]+"%",true,if(i==gear)mint else panel,if(i==gear)base else sub,15f)
@@ -130,53 +150,43 @@ class Deck(val app:MainActivity):View(app) {
         },active && combo!=null,line,if(run==null)ink else gold)
         key("next",545,138,46,46,"›",run==null && profile.combos.size>1,size=26f)
         label("升降 ${c?.combo?.steps?.getOrNull(c.index)?.lift?:c?.lift?:0}%    转盘 ${c?.combo?.steps?.getOrNull(c.index)?.spin?:c?.spin?:0}%    夹爪 "+(s?.grip?.takeIf{it<=180}?.let{"$it°"}?:"—"),450f,207f,15f,ink,274f)
-        label("指令值   ·   夹紧后上滑抬升",450f,228f,12f,sub)
+        label("指令值   ·   按住按钮点动",450f,228f,12f,sub)
         key("minus",309,245,65,48,"− 1°",active)
         key("plus",526,245,65,48,"+ 1°",active)
-        key("edit",380,245,140,48,if(active)"手动优先" else "校准与动作",!active,line)
-        val auth=held("auth")
+        key("edit",380,245,140,48,"校准与动作",true,line)
         val btn=when {
             active -> "驾驶中    /    ${if(app.bt)"蓝牙" else "Wi-Fi"}"
             s==null -> "连接车辆"
             s.clearable -> "检查后确认故障"
             s.mode==2 -> "进入台架调试"
-            t==0 -> if(auth)"保持按住…" else "长按 2 秒开始本轮"
-            else -> "手动解锁"
+            s.mode==0 -> "只读监测"
+            else -> "正在解锁…"
         }
-        val k=when {s==null->"connect"; s.clearable->"clear"; s.mode==2->"editBench"; t==0->"auth"; else->"unlock"}
-        key(k,309,311,282,65,btn,!active && (s==null || s.clearable || p.ready && s.mode!=0),mint,base,19f)
-        fingers.values.firstOrNull{it.key=="auth" && it.valid}?.let {
-            progress.set(309f,370f,309+282*((now()-it.start)/2000f).coerceIn(0f,1f),376f)
-            box(progress,gold)
-        }
+        val k=when {s==null->"connect"; s.clearable->"clear"; s.mode==2->"editBench"; else->"idle"}
+        key(k,309,311,282,65,btn,!active && k!="idle" && (s==null || s.clearable || p.ready && s.mode!=0),mint,base,19f)
         key("left",10,321,135,67,"↶   左转",active,line,mint,19f)
         key("right",151,321,135,67,"右转   ↷",active,line,mint,19f)
         key("open",614,321,135,67,"张开",active,line,gold,19f)
-        key("shut",755,321,135,67,"夹紧  ↑",active,gold,base,19f)
+        key("shut",755,321,135,67,"夹紧",active,gold,base,19f)
     }
-    private val motion=setOf("drive","arm","left","right","open","shut","minus","plus","play")
+    private val motion=setOf("drive","left","right","up","down","spinL","spinR","open","shut","minus","plus","play")
     private fun move(t:Touch,x:Float,y:Float) {
         val c=controls
         if(!t.valid) return
-        if(live && c!=null && (t.key=="arm" || t.key=="drive")) {
-            val drive=t.key=="drive"
-            val a=(x-if(drive)148 else 752)*sx
+        if(live && c!=null && t.key=="drive") {
+            val a=(x-148)*sx
             val b=(y-202)*sy
             val d=hypot(a,b)
             val k=((d/(82*min(sx,sy))-.09f)/.91f).coerceIn(0f,1f)
             val x1=a/d.coerceAtLeast(1f)*k; val y1=b/d.coerceAtLeast(1f)*k
-            if(drive) {
-                dx=x1; dy=y1
-                val gain=k.pow(profile.curve/100f-1)*profile.caps[gear]
-                c.f=(-dy*gain).roundToInt(); c.r=(dx*gain).roundToInt()
-            } else {
-                ax=x1; ay=y1
-                c.lift=(-ay*100).roundToInt(); c.spin=(ax*100).roundToInt()
-            }
-        } else if(t.key=="shut" && live && c!=null && !held("arm")) c.lift=((t.y-y-12)*1.1f).toInt().coerceIn(0,100)
-        else if(zones[t.key]?.contains(x,y)!=true) {
+            dx=x1; dy=y1
+            val gain=k.pow(profile.curve/100f-1)*profile.caps[gear]
+            c.f=(-dy*gain).roundToInt(); c.r=(dx*gain).roundToInt()
+        } else if(zones[t.key]?.contains(x,y)!=true) {
             t.valid=false
             if(t.key=="left" || t.key=="right") c?.yaw=0
+            else if(t.key=="up" || t.key=="down") c?.lift=0
+            else if(t.key=="spinL" || t.key=="spinR") c?.spin=0
         }
     }
     override fun onTouchEvent(e:MotionEvent):Boolean {
@@ -186,34 +196,37 @@ class Deck(val app:MainActivity):View(app) {
         when(e.actionMasked) {
             MotionEvent.ACTION_CANCEL -> app.stop()
             MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN -> {
-                if(e.pointerCount>1) fingers.values.filter { it.key=="auth" || it.key=="unlock" }.forEach { it.valid=false }
                 val k=zones.entries.firstOrNull{it.value.contains(x,y)}?.key?:return true
                 if(k=="stop") { app.stop(); return true }
-                if(held(k) || k in setOf("unlock","auth") && e.pointerCount!=1) return true
+                if(held(k)) return true
                 if(k in setOf("left","right") && (held("left")||held("right"))) return true
+                if(k in setOf("up","down") && (held("up")||held("down"))) return true
+                if(k in setOf("spinL","spinR") && (held("spinL")||held("spinR"))) return true
+                if(k in setOf("open","shut") && (held("open")||held("shut"))) return true
 
                 val t=Touch(k,x,y,now()); fingers[id]=t
                 val c=controls
                 if(k in motion && live && c!=null) {
-                    if(k in setOf("arm","shut","open","plus","minus") && c.combo!=null) c.manual()
+                    if(k in setOf("up","down","spinL","spinR","shut","open","plus","minus") && c.combo!=null) c.manual()
                     when(k) {
                         "left","right" -> c.yaw=turnSpeed(t)
-                        "open" -> c.grip=profile.open
-                        "shut" -> c.grip=profile.shut
+                        "up" -> c.lift=100
+                        "down" -> c.lift=-100
+                        "spinL" -> c.spin=-100
+                        "spinR" -> c.spin=100
+                        "open","shut" -> if(app.gripContinuous) {
+                            c.grip=c.grip.takeIf{it!=HOLD}?:pilot?.status?.grip?.takeIf{it!=HOLD}?:profile.open
+                            lastGrip=now()
+                        } else c.grip=if(k=="open") profile.open else profile.shut
                         "minus","plus" -> {
                             val last=c.grip.takeIf{it!=HOLD}?:pilot?.status?.grip?.takeIf{it!=HOLD}?:profile.open
                             c.grip=(last+if(k=="plus")1 else -1).coerceIn(profile.low,profile.high)
                         }
-                        "play" -> if(c.combo!=null) c.manual() else if(fingers.values.none{it.key in setOf("arm","shut","open","plus","minus")})
+                        "play" -> if(c.combo!=null) c.manual() else if(fingers.values.none{it.key in setOf("up","down","spinL","spinR","shut","open","plus","minus")})
                             profile.combos.getOrNull(choice)?.let(c::play)
                     }
                     move(t,x,y); app.pump()
                 }
-                if(k=="auth") postDelayed({
-                    if(fingers[id]===t && t.valid && fingers.size==1 && now()-t.start>=2000) {
-                        t.valid=false; pilot?.command(BEGIN,now())
-                    }
-                },2000)
             }
             MotionEvent.ACTION_MOVE -> for(j in 0 until e.pointerCount)
                 fingers[e.getPointerId(j)]?.let{move(it,e.getX(j)/sx,e.getY(j)/sy)}
@@ -222,14 +235,17 @@ class Deck(val app:MainActivity):View(app) {
                 val c=controls
                 when(t.key) {
                     "drive" -> { dx=0f; dy=0f; c?.r=0; c?.f=0 }
-                    "arm" -> { ax=0f; ay=0f; c?.lift=0; c?.spin=0 }
-                    "shut" -> if(!held("arm")) c?.lift=0
+                    "up","down" -> c?.lift=0
+                    "spinL","spinR" -> c?.spin=0
                     "left","right" -> c?.yaw=0
                     else -> if(t.valid && zones[t.key]?.contains(x,y)==true) when(t.key) {
-                        "unlock" -> if(e.pointerCount==1 && fingers.isEmpty()) pilot?.command(UNLOCK,now())
                         "wifi","bt" -> app.select(t.key=="bt")
-                        "end","clear" -> app.confirm(if(t.key=="end") END else CLEAR)
+                        "clear" -> app.confirm(CLEAR)
                         "edit","settings","editBench" -> app.settings()
+                        "gripmode" -> {
+                            app.gripContinuous=!app.gripContinuous
+                            app.storage.saveGripContinuous(app.gripContinuous)
+                        }
                         "connect" -> app.connectButton()
                         "prev","next" -> choice=(choice+profile.combos.size+if(t.key=="prev")-1 else 1)%profile.combos.size.coerceAtLeast(1)
                         "g0","g1","g2" -> {

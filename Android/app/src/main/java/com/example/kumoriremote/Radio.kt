@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 fun now()=SystemClock.elapsedRealtime()
-data class Pairing(val ssid:String="",val password:String="",val mac:String="",val key:String="") {
+data class Pairing(val ssid:String="KumoriCar",val password:String="Kumori123",val mac:String="",
+                   val key:String="637122942f1f7543ad0c15039b1a076e") {
     val virtual get()=BuildConfig.DEBUG && Build.FINGERPRINT.contains("generic") && ssid=="AVD" ||
         BuildConfig.DEBUG && Build.MODEL.contains("sdk_gphone") && ssid=="AVD"
 }
