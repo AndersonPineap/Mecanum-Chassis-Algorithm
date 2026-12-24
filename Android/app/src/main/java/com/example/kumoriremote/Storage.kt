@@ -42,10 +42,18 @@ fun parseProfile(text:String):Profile {
             Step(s.num("lift"),s.num("spin"),s.num("angle"),s.num("ms"))
         })
     }
+    val capsRaw=j.getJSONArray("translation").ints()
+    val turnsRaw=j.getJSONArray("rotation").ints()
+    val caps=if(capsRaw.size==3) listOf(capsRaw[0],100) else capsRaw
+    val turns=if(turnsRaw.size==3) listOf(turnsRaw[0],turnsRaw[2]) else turnsRaw
+    val oldHigh=j.num("maxAngle")
+    val oldShut=j.num("close")
+    val oldRate=if(j.has("gripRate")) j.num("gripRate") else 60
+    val upgradeDefaults=oldHigh==150 && oldShut==115 && oldRate==60
     return Profile(j.num("liftNeutralUs"),j.num("spinNeutralUs"),j.num("liftLimit"),j.num("spinLimit"),
-        j.num("inverted"),j.num("minAngle"),j.num("maxAngle"),j.num("open"),j.num("close"),
-        j.getJSONArray("translation").ints(),j.getJSONArray("rotation").ints(),j.num("curve"),
-        j.get("lqr") as Boolean,combos,if(j.has("gripRate")) j.num("gripRate") else 60).validate()
+        j.num("inverted"),j.num("minAngle"),if(upgradeDefaults) 170 else oldHigh,j.num("open"),
+        if(upgradeDefaults) 170 else oldShut,caps,turns,j.num("curve"),
+        j.get("lqr") as Boolean,combos,if(upgradeDefaults) 100 else oldRate).validate()
 }
 class Storage(ctx:Context) {
     private val prefs=ctx.getSharedPreferences("car",Context.MODE_PRIVATE)

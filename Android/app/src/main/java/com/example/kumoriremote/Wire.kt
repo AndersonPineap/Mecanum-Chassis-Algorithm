@@ -82,7 +82,8 @@ data class Status(val b:ByteArray) {
     val still=flags and 2!=0
     val clearable=flags and 4!=0
     val finished=flags and 8!=0
-    val bench=flags and 16!=0
+    val spin=flags and 16!=0
+    val bench=false
     val synced=flags and 32!=0
     val testing=flags and 64!=0
     val mine=flags and 128!=0
@@ -92,16 +93,16 @@ data class Step(val lift:Int=0,val spin:Int=0,val grip:Int=HOLD,val ms:Int=400)
 data class Combo(val name:String,val steps:List<Step>)
 data class Profile(
     val neutralA:Int=1500,val neutralB:Int=1500,val maxA:Int=40,val maxB:Int=40,
-    val reverse:Int=0,val low:Int=30,val high:Int=150,val open:Int=60,val shut:Int=115,
-    val caps:List<Int> = listOf(25,50,75),val turns:List<Int> = listOf(20,35,55),
+    val reverse:Int=0,val low:Int=30,val high:Int=170,val open:Int=60,val shut:Int=170,
+    val caps:List<Int> = listOf(25,100),val turns:List<Int> = listOf(20,55),
     val curve:Int=180,val lqr:Boolean=false,
     val combos:List<Combo> = listOf(Combo("夹取",listOf(Step(grip=115), Step(lift=25,ms=300)))),
-    val gripRate:Int=60
+    val gripRate:Int=100
 ) {
     fun validate():Profile {
         require(neutralA in 1300..1700 && neutralB in 1300..1700 && maxA in 1..100 && maxB in 1..100)
         require(reverse in 0..7 && low in 0..179 && high in low+1..180 && open in low..high && shut in low..high && open!=shut)
-        for(v in listOf(caps,turns)) require(v.size==3 && v[0] in 1..100 && v[1] in v[0]..100 && v[2] in v[1]..100)
+        for(v in listOf(caps,turns)) require(v.size==2 && v[0] in 1..100 && v[1] in v[0]..100)
         require(curve in 100..300 && gripRate in 1..360 && combos.size<=12)
         for(c in combos) {
             require(c.name.isNotBlank() && c.name.length<=12 && c.steps.size in 1..24)
@@ -119,6 +120,7 @@ data class Profile(
 
 class Controls {
     var f=0; var r=0; var yaw=0; var lift=0; var spin=0; var grip=HOLD
+    var spinMode=false
     var combo:Combo?=null
     var id=0; var index=0
     var trial=0; var value=0
@@ -126,7 +128,7 @@ class Controls {
         manual(); combo=c; id=id%65535+1; index=0
     }
     fun manual() { combo=null; lift=0; spin=0; grip=HOLD }
-    fun reset() { manual(); f=0; r=0; yaw=0; trial=0; value=0 }
+    fun reset() { manual(); spinMode=false; f=0; r=0; yaw=0; trial=0; value=0 }
     fun advance(s:Status) {
         val c=combo?:return
         if(s.action==id && s.index==index && s.finished) {
@@ -137,6 +139,7 @@ class Controls {
         val s=combo?.steps?.get(index)
         listOf(f,r,yaw,s?.lift?:lift,s?.spin?:spin,s?.grip?:grip).forEachIndexed{i,v->b[i]=v.toByte()}
         if(s!=null) { b.put(6,id,2); b[8]=index.toByte(); b.put(9,s.ms,2) }
+        if(spinMode) b[11]=1
     }
 }
 fun newSession():Int=SecureRandom().nextInt().let{if(it==0) 1 else it}

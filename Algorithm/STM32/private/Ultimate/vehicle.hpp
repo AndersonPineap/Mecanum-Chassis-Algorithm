@@ -20,20 +20,22 @@ inline Tuning vehicleTuning() {
     // 2026-12-22 hand-turn recheck: LF RF LB RB, positive wheel top toward front.
     t.motorSign={1,-1,1,-1};
     t.encoderSign={-1,1,1,1};
-    t.counts={1773,1759,440,1768};
+    t.counts={1773,1759,443,1768};
     t.maxCountsPerMs={20,20,5,20};
     t.minDriveDuty={10,10,8,15};
-    t.maxDuty=35;
-    t.maxRpm=70;
-    t.reverseMs=150;
-    t.reverseTimeoutMs=1000;
+    // 2026-12-25 speed-up: raise duty ceiling and full-scale RPM; keep rotation caps in APP.
+    t.maxDuty=80;
+    t.maxRpm=150;
+    t.reverseMs=100;
+    t.reverseTimeoutMs=1500;
     t.reverseSamples=3;
     for(unsigned i=0;i<4;++i) {
         auto& g=t.wheel[i];
         // 2026-12-24 oil-paper log: RF lag removed at kp=0.30/ki=0.45.
         g.kp=0.30f;
         g.ki=0.45f;
-        g.rise=50.0f;
+        // Faster throttle response for the higher 150 RPM range.
+        g.rise=100.0f;
         g.fall=100.0f;
         if(i==2) {
             // LB single phase open-loop feedforward. 2026-12-24 oil-paper log showed
@@ -55,6 +57,12 @@ inline Tuning vehicleTuning() {
     t.settleMs=100;
     t.holdMs=20000;
     t.maxHeadingErrorDeg=30;
+    // 2026-12-25 dedicated spin mode: 90 dps clockwise, 20% field-frame translation budget.
+    t.spinRateDps=90.0f;
+    t.spinKp=0.40f;
+    t.spinKi=1.00f;
+    t.spinLimit=55.0f;
+    t.spinTranslate=20.0f;
     t.calibrated=true;
     return t;
 }

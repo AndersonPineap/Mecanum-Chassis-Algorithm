@@ -12,8 +12,8 @@ class PilotTest {
         val b=w.pack(0,1,0x12345678,1,0,0)
         assertEquals("02a2020106785634120101010101010101010101010101010101010101010101010101010b21afdcf21208f4f886bb00",b.hex())
         val cfg=Profile().config()
-        assertEquals(0xd9e17aca.toInt(),cfg.hash32())
-        assertEquals("04a20201067856341203010107ddccbbaae8030102010ddc05dc0528281e963c734b37010b5cf99c7f9b471f03275f00",
+        assertEquals(0xca9617ac.toInt(),cfg.hash32())
+        assertEquals("04a20201067856341203010107ddccbbaae8030102010ddc05dc0528281eaa3caa6437010bc04e6271c0c17d2cee4400",
             w.pack(2,1,0x12345678,3,0xaabbccdd.toInt(),1000,cfg).hex())
         val c=Controls().apply { f=10; r=-20; play(Combo("a",listOf(Step(30,0,112,300)))) }
         assertEquals("04a20702067856341209010107ddccbbaae20401030aec021e03700101032c01010101010bd1266a76c4dc27e5297100",
@@ -30,6 +30,15 @@ class PilotTest {
         for(p in listOf(Profile(low=120),Profile(neutralA=1200),Profile(curve=90),
             Profile(caps=listOf(20,50,10)),Profile(combos=listOf(Combo("test",listOf(Step(ms=5000)))))))
             assertTrue(runCatching{p.validate()}.isFailure)
+    }
+    @Test fun spinModeFlag() {
+        val c=Controls().apply{f=25; spinMode=true}
+        assertEquals(1,c.drive().u(11))
+        c.reset()
+        assertFalse(c.spinMode)
+        assertEquals(0,c.drive().u(11))
+        val status=ByteArray(46).apply{this[20]=16}
+        assertTrue(Status(status).spin)
     }
     @Test fun staleAndFakeAck() {
         var pkt=ByteArray(0)
@@ -54,6 +63,7 @@ class PilotTest {
     @Test fun bluetoothUsesFreshAcks() {
         val sent=mutableListOf<ByteArray>()
         val p=Pilot(2,key,Profile()){ sent+=w.read(it)!! }
+        p.auto=false
         var t=1000L
         fun ack(armed:Boolean=false) {
             val q=sent.last()

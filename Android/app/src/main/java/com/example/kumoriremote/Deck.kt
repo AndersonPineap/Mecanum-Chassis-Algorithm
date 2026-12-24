@@ -45,7 +45,7 @@ class Deck(val app:MainActivity):View(app) {
         if(!live && fingers.values.any{it.key in motion}) cancelAll()
         val turn=fingers.values.firstOrNull{it.valid && it.key in setOf("left","right")}
         if(live && turn!=null) controls?.yaw=turnSpeed(turn)
-        if(live && app.gripContinuous) stepGrip()
+        if(live && controls?.spinMode!=true && app.gripContinuous) stepGrip()
         invalidate()
     }
     private fun stepGrip() {
@@ -102,6 +102,7 @@ class Deck(val app:MainActivity):View(app) {
         drawColor(base); scale(sx,sy); zones.clear()
         val p=pilot; val s=p?.status; val c=controls
         val active=live
+        val spin=active && c?.spinMode==true
         val t=s?.remaining
         val fault=listOf("正常","电源","驱动","编码器","惯导","看门狗","时序","舵机","其他")
         val message=when {
@@ -123,39 +124,60 @@ class Deck(val app:MainActivity):View(app) {
         label(message,367f,22f,16f,if(active)mint else gold,172f)
         label(if(s==null)"PCB3   /   V2" else "${p.rtt} ms   ·   "+if(profile.lqr)"LQR" else "PD",367f,42f,12f,sub)
         label(if(t==null)"--:--" else "%02d:%02d".format(t/60,t%60),509f,29f,25f)
+        key("gyro",558,6,102,46,"小陀螺",active,if(spin)red else panel,if(spin)Color.WHITE else gold,15f)
         key("settings",668,6,68,46,"设置",true)
         key("stop",743,5,149,49,"停止",true,red,Color.WHITE,19f)
         box(separator,line)
-        label("底盘  /  平移",148f,82f,16f,mint)
-        label("升降   /   转盘",752f,82f,16f,gold)
-        stick("drive",148f,dx,dy,mint)
-        key("up",614,96,135,80,"↑ 上升",active,panel,gold,20f)
-        key("down",755,96,135,80,"↓ 下降",active,panel,gold,20f)
-        key("spinL",614,184,135,80,"↶ 左旋",active,panel,gold,20f)
-        key("spinR",755,184,135,80,"右旋 ↷",active,panel,gold,20f)
-        key("gripmode",614,272,276,40,"夹爪模式："+if(app.gripContinuous)"连续" else "快速",true,
-            if(app.gripContinuous)gold else panel,if(app.gripContinuous)base else gold,15f)
-        box(middle,0xff101c2a.toInt(),18f)
-        listOf("精调","常规","快速").forEachIndexed { i,v->
-            key("g$i",309+96*i,83,90,43,v+" "+profile.caps[i]+"%",true,if(i==gear)mint else panel,if(i==gear)base else sub,15f)
+        if(spin) {
+            label("小陀螺  ·  前后",148f,82f,16f,red)
+            key("fwd",10,96,276,118,"▲  前进",active,line,mint,26f)
+            key("back",10,226,276,118,"▼  后退",active,line,mint,26f)
+            label("自动旋转 · 舵机锁定",148f,366f,12f,gold)
+        } else {
+            label("底盘  /  平移",148f,82f,16f,mint)
+            stick("drive",148f,dx,dy,mint)
         }
-        if(choice>=profile.combos.size) choice=0
-        val combo=profile.combos.getOrNull(choice)
-        val run=c?.combo
-        key("prev",309,138,46,46,"‹",run==null && profile.combos.size>1,size=26f)
-        key("play",361,138,178,46,when {
-            run!=null -> "取消  ${run.name}  ${c.index+1}/${run.steps.size}"
-            combo!=null -> "▶   "+combo.name
-            else -> "未编排动作"
-        },active && combo!=null,line,if(run==null)ink else gold)
-        key("next",545,138,46,46,"›",run==null && profile.combos.size>1,size=26f)
-        label("升降 ${c?.combo?.steps?.getOrNull(c.index)?.lift?:c?.lift?:0}%    转盘 ${c?.combo?.steps?.getOrNull(c.index)?.spin?:c?.spin?:0}%    夹爪 "+(s?.grip?.takeIf{it<=180}?.let{"$it°"}?:"—"),450f,207f,15f,ink,274f)
-        label("指令值   ·   按住按钮点动",450f,228f,12f,sub)
-        key("minus",309,245,65,48,"− 1°",active)
-        key("plus",526,245,65,48,"+ 1°",active)
-        key("edit",380,245,140,48,"校准与动作",true,line)
+        if(spin) {
+            box(RectF(614f,68f,890f,376f),panel,12f)
+            label("舵机已锁定",752f,190f,24f,gold,240f)
+            label("小陀螺模式禁止控制",752f,232f,14f,sub,250f)
+        } else {
+            key("gripmode",614,68,276,36,"夹爪模式："+if(app.gripContinuous)"连续" else "快速",true,
+                if(app.gripContinuous)gold else panel,if(app.gripContinuous)base else gold,15f)
+            key("up",614,110,135,80,"↑ 上升",active,panel,gold,20f)
+            key("down",755,110,135,80,"↓ 下降",active,panel,gold,20f)
+            key("spinL",614,198,135,80,"↶ 左旋",active,panel,gold,20f)
+            key("spinR",755,198,135,80,"右旋 ↷",active,panel,gold,20f)
+            key("open",614,292,135,84,"张开",active,line,gold,19f)
+            key("shut",755,292,135,84,"夹紧",active,gold,base,19f)
+        }
+        box(middle,0xff101c2a.toInt(),18f)
+        if(!spin) listOf("慢速","快速").forEachIndexed { i,v->
+            key("g$i",309+144*i,83,138,43,v+" "+profile.caps[i]+"%",true,if(i==gear)mint else panel,if(i==gear)base else sub,15f)
+        }
+        if(spin) {
+            label("小陀螺模式",450f,165f,22f,red)
+            label("自动旋转 · 前进/后退直线",450f,202f,16f,ink,274f)
+            label("舵机已锁定",450f,230f,14f,gold)
+        } else {
+            if(choice>=profile.combos.size) choice=0
+            val combo=profile.combos.getOrNull(choice)
+            val run=c?.combo
+            key("prev",309,138,46,46,"‹",run==null && profile.combos.size>1,size=26f)
+            key("play",361,138,178,46,when {
+                run!=null -> "取消  ${run.name}  ${c.index+1}/${run.steps.size}"
+                combo!=null -> "▶   "+combo.name
+                else -> "未编排动作"
+            },active && combo!=null,line,if(run==null)ink else gold)
+            key("next",545,138,46,46,"›",run==null && profile.combos.size>1,size=26f)
+            label("升降 ${c?.combo?.steps?.getOrNull(c.index)?.lift?:c?.lift?:0}%    转盘 ${c?.combo?.steps?.getOrNull(c.index)?.spin?:c?.spin?:0}%    夹爪 "+(s?.grip?.takeIf{it<=180}?.let{"$it°"}?:"—"),450f,207f,15f,ink,274f)
+            label("指令值   ·   按住按钮点动",450f,228f,12f,sub)
+            key("minus",309,245,65,48,"− 1°",active)
+            key("plus",526,245,65,48,"+ 1°",active)
+            key("edit",380,245,140,48,"校准与动作",true,line)
+        }
         val btn=when {
-            active -> "驾驶中    /    ${if(app.bt)"蓝牙" else "Wi-Fi"}"
+            active -> if(spin) "小陀螺 · 运行中" else "驾驶中    /    ${if(app.bt)"蓝牙" else "Wi-Fi"}"
             s==null -> "连接车辆"
             s.clearable -> "检查后确认故障"
             s.mode==2 -> "进入台架调试"
@@ -164,12 +186,12 @@ class Deck(val app:MainActivity):View(app) {
         }
         val k=when {s==null->"connect"; s.clearable->"clear"; s.mode==2->"editBench"; else->"idle"}
         key(k,309,311,282,65,btn,!active && k!="idle" && (s==null || s.clearable || p.ready && s.mode!=0),mint,base,19f)
-        key("left",10,321,135,67,"↶   左转",active,line,mint,19f)
-        key("right",151,321,135,67,"右转   ↷",active,line,mint,19f)
-        key("open",614,321,135,67,"张开",active,line,gold,19f)
-        key("shut",755,321,135,67,"夹紧",active,gold,base,19f)
+        if(!spin) {
+            key("left",10,321,135,67,"↶   左转",active,line,mint,19f)
+            key("right",151,321,135,67,"右转   ↷",active,line,mint,19f)
+        }
     }
-    private val motion=setOf("drive","left","right","up","down","spinL","spinR","open","shut","minus","plus","play")
+    private val motion=setOf("drive","fwd","back","left","right","up","down","spinL","spinR","open","shut","minus","plus","play")
     private fun move(t:Touch,x:Float,y:Float) {
         val c=controls
         if(!t.valid) return
@@ -199,6 +221,7 @@ class Deck(val app:MainActivity):View(app) {
                 val k=zones.entries.firstOrNull{it.value.contains(x,y)}?.key?:return true
                 if(k=="stop") { app.stop(); return true }
                 if(held(k)) return true
+                if(k in setOf("fwd","back") && (held("fwd")||held("back"))) return true
                 if(k in setOf("left","right") && (held("left")||held("right"))) return true
                 if(k in setOf("up","down") && (held("up")||held("down"))) return true
                 if(k in setOf("spinL","spinR") && (held("spinL")||held("spinR"))) return true
@@ -209,6 +232,11 @@ class Deck(val app:MainActivity):View(app) {
                 if(k in motion && live && c!=null) {
                     if(k in setOf("up","down","spinL","spinR","shut","open","plus","minus") && c.combo!=null) c.manual()
                     when(k) {
+                        "fwd","back" -> {
+                            c.r=0; c.yaw=0
+                            val full=profile.caps.last().coerceIn(1,100)
+                            c.f=if(k=="fwd") full else -full
+                        }
                         "left","right" -> c.yaw=turnSpeed(t)
                         "up" -> c.lift=100
                         "down" -> c.lift=-100
@@ -235,6 +263,7 @@ class Deck(val app:MainActivity):View(app) {
                 val c=controls
                 when(t.key) {
                     "drive" -> { dx=0f; dy=0f; c?.r=0; c?.f=0 }
+                    "fwd","back" -> c?.f=0
                     "up","down" -> c?.lift=0
                     "spinL","spinR" -> c?.spin=0
                     "left","right" -> c?.yaw=0
@@ -245,6 +274,17 @@ class Deck(val app:MainActivity):View(app) {
                         "gripmode" -> {
                             app.gripContinuous=!app.gripContinuous
                             app.storage.saveGripContinuous(app.gripContinuous)
+                        }
+                        "gyro" -> {
+                            val ctrl=controls
+                            if(live && ctrl!=null) {
+                                ctrl.spinMode=!ctrl.spinMode
+                                ctrl.manual()
+                                ctrl.f=0; ctrl.r=0; ctrl.yaw=0
+                                dx=0f; dy=0f
+                                fingers.clear()
+                                app.pump()
+                            }
                         }
                         "connect" -> app.connectButton()
                         "prev","next" -> choice=(choice+profile.combos.size+if(t.key=="prev")-1 else 1)%profile.combos.size.coerceAtLeast(1)

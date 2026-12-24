@@ -95,7 +95,7 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
             pilot.error.isNotEmpty() -> pilot.error
             s.testing -> "试动中"
             !pilot.matched -> "等待同步"
-            s.bench -> "已获台架许可"
+            s.spin -> "小陀螺模式"
             !s.mine -> "其他链路占用"
             else -> "已锁定 · 参数一致"
         }
@@ -149,9 +149,9 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
     }
     private fun drive() {
         val speed=row()
-        val caps=p.caps.mapIndexed{i,v->field(speed,listOf("精调","常规","快速")[i]+" 平移 %",v)}
+        val caps=p.caps.mapIndexed{i,v->field(speed,listOf("慢速","快速")[i]+" 平移 %",v)}
         val yaw=row()
-        val turns=p.turns.mapIndexed{i,v->field(yaw,listOf("精调","常规","快速")[i]+" 旋转 %",v)}
+        val turns=p.turns.mapIndexed{i,v->field(yaw,listOf("慢速","快速")[i]+" 旋转 %",v)}
         val curveRow=row()
         val curve=field(curveRow,"响应指数 ×100  ·  100–300",p.curve)
         val lqr=check(curveRow,"LQR 航向（关闭为 PD）",p.lqr)

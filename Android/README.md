@@ -27,7 +27,7 @@ $env:JAVA_HOME='D:/Android Studio/jbr'
 
 PCB3 V2 主控联测使用前台应答驱动的蓝牙调度。收到最新 POLL 回执后发出一次已请求的解锁，收到解锁回执后立即发送零输入，后续按回执推进。停止和退出可取消等待中的解锁。蓝牙周期请求间隔至少 80 ms，上一帧未确认时跳过定时发送。固定往返 130 ms 会使相邻两次往返达到主控 260 ms 运动截止条件。实测时检查相邻两次往返与 UI 调度延迟，不能只看单帧平均值。
 
-先构建本工程 Debug 和相邻底盘工程的主机测试，再从 `Mecanum_Chassis/Algorithm/STM32` 执行 `python Tests/android/run.py`。脚本使用 Gradle 编译的 Kotlin 类与 C++ 寄存器模型进行离线互测，不连接硬件。
+先构建本工程 Debug 和相邻底盘工程的主机测试，再从 `Mecanum_Chassis/Algorithm/STM32` 执行 `python "Scripts/Agent Scripts/android/run.py"`。脚本使用 Gradle 编译的 Kotlin 类与 C++ 寄存器模型进行离线互测，不连接硬件。
 
 在另一终端从底盘工程 Algorithm/RemoteTests 目录执行 `python car.py`，它只绑定本机 127.0.0.1:4073。设 `$env:KUMORI_LOOPBACK='1'` 后在本工程运行 `.\gradlew.bat testDebugUnitTest --rerun-tasks` 将额外验证真实 UDP 回环。未设置此变量时该用例跳过。
 

@@ -1,19 +1,6 @@
 {
   "version": 3,
   "configurePresets": [
-    {"name":"Ultimate","inherits":"Race","cacheVariables":{"DRIVERBOARD_ULTIMATE":"ON"}},
-    {"name":"MotorPulse","inherits":"Bench","cacheVariables":{"DRIVERBOARD_PROFILE":"MotorPulse"}},
-    {"name":"MotorDeadzone","inherits":"MotorPulse","cacheVariables":{"DRIVERBOARD_DEADZONE":"ON"}},
-    {"name":"MotorDeadzoneRev","inherits":"MotorDeadzone","cacheVariables":{"DRIVERBOARD_REVERSE":"ON"}},
-    {"name":"LBSteady","inherits":"MotorDeadzone","cacheVariables":{"DRIVERBOARD_STEADY":"ON"}},
-    {"name":"LBSteadyRev","inherits":"MotorDeadzone","cacheVariables":{"DRIVERBOARD_STEADY":"ON","DRIVERBOARD_REVERSE":"ON"}},
-    {"name":"AutoReverse","inherits":"MotorDeadzoneRev","cacheVariables":{"DRIVERBOARD_AUTO":"ON"}},
-    {"name":"AutoLBSteady","inherits":"LBSteady","cacheVariables":{"DRIVERBOARD_AUTO":"ON"}},
-    {"name":"AutoLBSteadyRev","inherits":"LBSteadyRev","cacheVariables":{"DRIVERBOARD_AUTO":"ON"}},
-    {"name":"MotorLoop","inherits":"MotorPulse","cacheVariables":{"DRIVERBOARD_LOOP":"ON"}},
-    {"name":"MotorLoopRev","inherits":"MotorLoop","cacheVariables":{"DRIVERBOARD_REVERSE":"ON"}},
-    {"name":"AutoLoopRev","inherits":"MotorLoopRev","cacheVariables":{"DRIVERBOARD_AUTO":"ON"}},
-    {"name":"MotorPreview","inherits":"MonitorLB","cacheVariables":{"DRIVERBOARD_PREVIEW":"ON"}},
     {
       "name": "default",
       "hidden": true,
@@ -22,103 +9,17 @@
       "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake"
     },
     {
-      "name": "Debug",
+      "name": "Ultimate",
       "inherits": "default",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "DRIVERBOARD_PROFILE": "Monitor"
-      }
-    },
-    {
-      "name": "Release",
-      "inherits": "default",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "DRIVERBOARD_PROFILE": "Monitor"
-      }
-    },
-    {
-      "name": "Monitor",
-      "inherits": "default",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "DRIVERBOARD_PROFILE": "Monitor"
-      }
-    },
-    {
-      "name": "MonitorLB",
-      "inherits": "default",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "DRIVERBOARD_PROFILE": "MonitorLB"
-      }
-    },
-    {
-      "name": "EncoderAB",
-      "inherits": "default",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "DRIVERBOARD_PROFILE": "EncoderAB"
-      }
-    },
-    {
-      "name": "Bench",
-      "inherits": "default",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "DRIVERBOARD_PROFILE": "Bench"
-      }
-    },
-    {
-      "name": "Race",
-      "inherits": "default",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "DRIVERBOARD_PROFILE": "Race"
+        "CMAKE_BUILD_TYPE": "Release"
       }
     }
   ],
   "buildPresets": [
-    {"name":"Ultimate","configurePreset":"Ultimate"},
-    {"name":"MotorPulse","configurePreset":"MotorPulse"},
-    {"name":"MotorDeadzone","configurePreset":"MotorDeadzone"},
-    {"name":"MotorDeadzoneRev","configurePreset":"MotorDeadzoneRev"},
-    {"name":"LBSteady","configurePreset":"LBSteady"},
-    {"name":"LBSteadyRev","configurePreset":"LBSteadyRev"},
-    {"name":"AutoReverse","configurePreset":"AutoReverse"},
-    {"name":"AutoLBSteady","configurePreset":"AutoLBSteady"},
-    {"name":"AutoLBSteadyRev","configurePreset":"AutoLBSteadyRev"},
-    {"name":"MotorLoop","configurePreset":"MotorLoop"},
-    {"name":"MotorLoopRev","configurePreset":"MotorLoopRev"},
-    {"name":"AutoLoopRev","configurePreset":"AutoLoopRev"},
-    {"name":"MotorPreview","configurePreset":"MotorPreview"},
     {
-      "name": "Debug",
-      "configurePreset": "Debug"
-    },
-    {
-      "name": "Release",
-      "configurePreset": "Release"
-    },
-    {
-      "name": "Monitor",
-      "configurePreset": "Monitor"
-    },
-    {
-      "name": "MonitorLB",
-      "configurePreset": "MonitorLB"
-    },
-    {
-      "name": "EncoderAB",
-      "configurePreset": "EncoderAB"
-    },
-    {
-      "name": "Bench",
-      "configurePreset": "Bench"
-    },
-    {
-      "name": "Race",
-      "configurePreset": "Race"
+      "name": "Ultimate",
+      "configurePreset": "Ultimate"
     }
   ]
 }
