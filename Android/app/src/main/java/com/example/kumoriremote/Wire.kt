@@ -75,6 +75,10 @@ data class Status(val b:ByteArray) {
     val owner=b.u(29)
     val action=b.n(30,2)
     val index=b.u(32)
+    // Combo indices are 0..23. A route uses the top three bits for its phase.
+    val routePhase=RoutePhase.entries.getOrNull(index ushr 5)?:RoutePhase.Aborted
+    val routeId=if(routePhase==RoutePhase.Idle) 0 else b.u(30)
+    val routeMm=b.n(31,2) and 8191
     val result=b.u(33)
     val mode=b.u(34)
     val version=b.u(35)
@@ -119,6 +123,7 @@ data class Profile(
 }
 
 class Controls {
+    var route:AutoRun?=null
     var f=0; var r=0; var yaw=0; var lift=0; var spin=0; var grip=HOLD
     var spinMode=false
     var warn=false
@@ -129,14 +134,14 @@ class Controls {
         manual(); combo=c; id=id%65535+1; index=0
     }
     fun manual() { combo=null; lift=0; spin=0; grip=HOLD }
-    fun reset() { manual(); spinMode=false; warn=false; f=0; r=0; yaw=0; trial=0; value=0 }
+    fun reset() { manual(); route=null; spinMode=false; warn=false; f=0; r=0; yaw=0; trial=0; value=0 }
     fun advance(s:Status) {
         val c=combo?:return
         if(s.action==id && s.index==index && s.finished) {
             if(index+1<c.steps.size) index++ else manual()
         }
     }
-    fun drive()=ByteArray(16).also { b->
+    fun drive()=route?.payload(warn) ?: ByteArray(16).also { b->
         val s=combo?.steps?.get(index)
         listOf(f,r,yaw,s?.lift?:lift,s?.spin?:spin,s?.grip?:grip).forEachIndexed{i,v->b[i]=v.toByte()}
         if(s!=null) { b.put(6,id,2); b[8]=index.toByte(); b.put(9,s.ms,2) }

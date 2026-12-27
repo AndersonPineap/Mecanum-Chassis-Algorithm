@@ -274,7 +274,7 @@ void inputLimits() {
     CHECK(r.c.wanted==Wheels{75,75,75,75});
     const Payload bad[]={{54,54,0,0,0,hold},{0,0,56,0,0,hold},{0,0,0,101,0,hold},
                          {0,0,0,0,uint8_t(-101),hold},{0,0,0,0,0,29},{0,0,0,0,0,151},
-                         {0,0,0,0,0,hold,0,0,0,0,0,2}};
+                         {0,0,0,0,0,hold,0,0,0,0,0,8}};
     for(auto p:bad) {
         r.send(Input,p,Range);
         CHECK(r.c.unlocked && r.c.drive==Wheels{} && r.c.outputPaused);
@@ -302,6 +302,82 @@ void spinMode() {
     normal[3]=0; normal[4]=0; normal[5]=hold;
     p=r.send(Input,normal);
     CHECK(!r.c.spinActive && !(p[0]&16));
+}
+
+void autoRoute() {
+    using Phase=AutoRoute::Phase;
+    // Same bytes as PilotTest.routePackets, including warning and speed cap.
+    Payload run{30,35,0,0,0,hold,0,0,211,222,3,6,80,100,115,0};
+    Rig r;
+    r.arm();
+    r.c.tuning.singlePhaseLB=true;
+    r.c.tuning.encoderSign={-1,1,1,1};
+    auto ack=r.send(Input,run);
+    CHECK(ack[10]==211 && (ack[12]>>5)==1 && r.c.autoWarn);
+    run[11]=4;
+    bool right=false, slowed=false;
+    for(int i=0;i<1500 && r.c.route.active();i++) {
+        const auto& q=r.c.route;
+        const bool moving=r.c.drive!=Wheels{};
+        const int ticks=moving ? q.command/2 : 0;
+        if(q.phase==Phase::Right && moving) {
+            right=true;
+            CHECK(q.command<=35);
+            if(q.command<35) slowed=true;
+        }
+        r.now+=20;
+        r.c.imu.sample(r.now,0,!moving,-1);
+        r.c.measure({-ticks,q.lateral()?-ticks:ticks,ticks/4,ticks},20,r.now);
+        if(i%5==0) ack=r.send(Input,run);
+        if(r.c.route.phase==Phase::Coast) {
+            CHECK(r.c.drive==Wheels{});
+            CHECK(r.c.route.progress()>=975 && r.c.route.progress()<995);
+        }
+        if(q.phase==Phase::Right && r.c.wanted[0]>0)
+            CHECK(r.c.wanted[1]<0 && r.c.wanted[2]<0 && r.c.wanted[3]>0);
+    }
+    CHECK(r.c.faults==0 && r.c.unlocked);
+    CHECK(right);
+    CHECK(slowed);
+    CHECK(!r.c.autoWarn && !r.c.spinActive);
+    CHECK(r.c.route.phase==Phase::Done && r.c.drive==Wheels{});
+    ack=r.send(Input,run);
+    CHECK((ack[12]>>5)==5 && (word(ack,11)&8191)>=694 && (word(ack,11)&8191)<705);
+    r.keep(300,Input,run);
+    CHECK(r.c.route.phase==Phase::Done && r.c.drive==Wheels{});
+    r.send(Input,{0,0,0,0,0,hold});
+    CHECK(!r.c.route.plan.id);
+    r.send(Input,run);
+    r.advance(80);
+    r.send(Stop);
+    CHECK(!r.c.route.active() && !r.c.unlocked && r.c.drive==Wheels{});
+    r.send(Input,run,Denied);
+
+    Rig lost;
+    lost.arm();
+    lost.send(Input,run);
+    lost.advance(100);
+    const auto saved=lost.c.route.distance;
+    lost.c.measure({10000,0,0,0},20,lost.now);
+    CHECK(lost.c.outputPaused && lost.c.route.active() && lost.c.drive==Wheels{});
+    lost.advance(40);
+    CHECK(lost.c.drive==Wheels{} && lost.c.route.distance==saved);
+    lost.send(Input,run);
+    lost.advance(60);
+    CHECK(lost.c.route.distance>saved && lost.c.drive!=Wheels{});
+    lost.advance(leaseMs);
+    CHECK(!lost.c.route.active() && !lost.c.unlocked && lost.c.drive==Wheels{});
+
+    Rig invalid;
+    invalid.arm();
+    run[11]=5;
+    invalid.send(Input,run,Range);
+    CHECK(!invalid.c.spinActive && !invalid.c.route.active());
+
+    AutoRoute stalled;
+    stalled.start({1,30,30,990,80,100,100},0);
+    for(unsigned t=20;t<=1500;t+=20) stalled.advance({},r.c.tuning,0,20,t,true);
+    CHECK(stalled.phase==Phase::Aborted && stalled.command==0);
 }
 
 void repeatedInvalidInput() {
@@ -521,6 +597,7 @@ int main() {
     servos();
     inputLimits();
     spinMode();
+    autoRoute();
     repeatedInvalidInput();
     actions();
     restartInterruptedStep();

@@ -19,10 +19,8 @@ class MainActivity:Activity() {
     var gripContinuous=false
     var auto=AutoState.Off
     var autoSeg=-1
-    var autoPhases:List<AutoPhase> = emptyList()
-    var autoIndex=0
-    var autoPhaseStart=0L
-    private var autoApplied=-1
+    private var runId=0
+    private var routeSentAt=0L
     private var autoBeepUntil=0L
     var pilot:Pilot?=null
     var note="请配置车辆"
@@ -92,6 +90,10 @@ class MainActivity:Activity() {
         note="已断开"; retry=now()+500
     }
     fun stop() {
+        if(auto==AutoState.Running) {
+            auto=AutoState.ResetWait
+            autoBeepUntil=0
+        }
         deck.cancelAll()
         pilot?.stop(now())
     }
@@ -186,71 +188,78 @@ class MainActivity:Activity() {
     }
     fun toggleAuto() {
         if(auto!=AutoState.Off) { exitAuto(); return }
-        deck.cancelAll()
-        autoSeg=-1; autoPhases=emptyList(); autoIndex=0; autoApplied=-1
+        stop()
+        autoSeg=-1
         auto=AutoState.WaitCal
         autoBeepUntil=now()+7000
-        pilot?.let { p -> p.input.reset(); if(p.driving || p.pending==UNLOCK) p.stop(now()) }
         deck.invalidate()
     }
     fun exitAuto() {
-        deck.cancelAll()
-        auto=AutoState.Off; autoPhases=emptyList(); autoIndex=0; autoApplied=-1; autoSeg=-1
+        auto=AutoState.Off
+        autoSeg=-1
         autoBeepUntil=0
-        pilot?.input?.reset()
-        if(pilot?.driving==true || pilot?.pending==UNLOCK) pilot?.stop(now())
-        deck.invalidate()
+        stop()
     }
     fun autoCalibrate() {
-        when(auto) {
-            AutoState.WaitCal, AutoState.Done -> { auto=AutoState.Choose; deck.cancelAll(); deck.invalidate() }
-            AutoState.ResetWait -> if(autoSeg>=0) autoStart(autoSeg) else { auto=AutoState.Choose; deck.invalidate() }
-            else -> {}
+        if(auto==AutoState.WaitCal || auto==AutoState.Done || auto==AutoState.ResetWait) {
+            auto=AutoState.Choose
+            deck.cancelAll()
         }
     }
     fun autoStart(seg:Int) {
+        if(auto!=AutoState.Choose || seg !in 0..1) return
         val p=pilot ?: return
-        if(!p.driving) { toast("等待解锁后再开始"); return }
+        if(!p.driving || p.status?.still!=true) return toast("请等车辆停稳、解锁后再开始")
+        val limit=profile.caps.last()
+        if(limit<5) return toast("请将底盘快速档平移上限设为至少 5%")
         deck.cancelAll()
-        p.input.reset()
         autoSeg=seg
-        autoPhases=AutoPlan.build(seg,storage.auto(),profile.turns.last())
-        autoIndex=0; autoApplied=-1; autoPhaseStart=now()
+        runId=runId%255+1
+        p.input.route=AutoRun(runId,storage.auto(),limit)
+        routeSentAt=now()
         auto=AutoState.Running
-        autoTick(autoPhaseStart)
+        autoTick(routeSentAt)
+        pump()
         deck.invalidate()
     }
     fun autoReset() {
-        val had=autoSeg>=0
-        deck.cancelAll()
-        pilot?.input?.reset()
-        autoPhases=emptyList(); autoIndex=0; autoApplied=-1
-        auto=if(had) AutoState.ResetWait else AutoState.WaitCal
+        auto=if(autoSeg>=0) AutoState.ResetWait else AutoState.WaitCal
+        autoBeepUntil=0
         stop()
-        deck.invalidate()
     }
     private fun autoTick(time:Long) {
-        pilot?.input?.let { it.warn = auto!=AutoState.Off && time<autoBeepUntil }
-        if(auto!=AutoState.Running) return
         val p=pilot
-        if(p==null || !p.driving || panel!=null || (p.status?.fault?:0)!=0) { autoReset(); return }
-        if(autoPhases.isEmpty()) { auto=AutoState.Done; return }
-        var elapsed=time-autoPhaseStart
-        while(autoIndex<autoPhases.size && elapsed>=autoPhases[autoIndex].ms) {
-            elapsed-=autoPhases[autoIndex].ms
-            autoPhaseStart+=autoPhases[autoIndex].ms
-            autoIndex++
+        p?.input?.warn=auto!=AutoState.Off && time<autoBeepUntil
+        if(auto!=AutoState.Running) return
+        val status=p?.status
+        if(p==null || !p.driving || panel!=null || status==null || status.fault!=0) {
+            autoReset()
+            return
         }
-        if(autoIndex>=autoPhases.size) {
-            p.input.f=0; p.input.r=0; p.input.yaw=0
-            auto=AutoState.Done; autoApplied=-1
-            pump(); deck.invalidate(); return
+        if(p.input.route==null || status.result!=0 || status.spin) {
+            autoReset()
+            toast("自动段已中止，请核对 Ultimate 固件和参数")
+            return
         }
-        if(autoApplied!=autoIndex) {
-            autoApplied=autoIndex
-            val ph=autoPhases[autoIndex]
-            p.input.f=ph.forward; p.input.r=0; p.input.yaw=ph.yaw
-            pump()
+        if(status.routeId!=runId) {
+            if(time-routeSentAt>=1200) {
+                autoReset()
+                toast("未收到自动段确认，请核对 Ultimate 固件")
+            }
+            return
+        }
+        when(status.routePhase) {
+            RoutePhase.Aborted -> {
+                autoReset()
+                toast("自动段未到位，请检查轮子与场地")
+            }
+            RoutePhase.Done -> {
+                p.input.reset()
+                auto=AutoState.Done
+                autoBeepUntil=0
+                pump()
+            }
+            else -> {}
         }
     }
     fun settings() {

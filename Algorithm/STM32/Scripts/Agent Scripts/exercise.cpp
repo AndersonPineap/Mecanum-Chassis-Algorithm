@@ -55,8 +55,11 @@ void waitMs(unsigned n,bool progress=true) {
             if(TIM8->CNT>=20000) { TIM8->CNT=0; TIM8->SR|=TIM_SR_UIF; }
         } else TIM8->CNT=0;
         TIM7_IRQHandler();
-        if(feedback && !(ms%20)) for(unsigned i=0;i<4;++i)
-            timers[2+i].CNT+=copy.drive[i]>0 ? 3 : copy.drive[i]<0 ? -3 : 0;
+        if(feedback && !(ms%20)) for(unsigned i=0;i<4;++i) {
+            // TIM4 counts rising edges even when the left rear wheel reverses.
+            if(i==2) timers[2+i].CNT+=copy.drive[i]!=0;
+            else timers[2+i].CNT+=copy.drive[i]>0 ? 3 : copy.drive[i]<0 ? -3 : 0;
+        }
         if(progress) poll();
     }
 }

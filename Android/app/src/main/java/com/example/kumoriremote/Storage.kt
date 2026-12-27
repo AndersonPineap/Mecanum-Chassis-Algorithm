@@ -62,15 +62,20 @@ class Storage(ctx:Context) {
     fun gripContinuous()=prefs.getBoolean("gripContinuous",false)
     fun saveGripContinuous(v:Boolean) { prefs.edit().putBoolean("gripContinuous",v).apply() }
     fun auto():AutoConfig=runCatching {
-        AutoConfig(prefs.getInt("autoWheelbase",190),prefs.getInt("autoTrack",200),
-            prefs.getInt("autoWheelDia",80),prefs.getInt("autoFwdSpeed",30),
-            prefs.getInt("autoTurnSpeed",55),prefs.getInt("autoTurnTrim",100)).validate()
+        AutoConfig(
+            wheelbase=prefs.getInt("autoWheelbase",190),
+            wheelDia=prefs.getInt("autoWheelDia",80),
+            fwdSpeed=prefs.getInt("autoFwdSpeed",30),
+            strafeSpeed=prefs.getInt("autoStrafeSpeed",30),
+            fwdTrim=prefs.getInt("autoFwdTrim",100),
+            strafeTrim=prefs.getInt("autoStrafeTrim",100)
+        ).validate()
     }.getOrElse { AutoConfig() }
     fun saveAuto(c:AutoConfig) {
         val v=c.validate()
-        prefs.edit().putInt("autoWheelbase",v.wheelbase).putInt("autoTrack",v.track)
-            .putInt("autoWheelDia",v.wheelDia).putInt("autoFwdSpeed",v.fwdSpeed)
-            .putInt("autoTurnSpeed",v.turnSpeed).putInt("autoTurnTrim",v.turnTrim).apply()
+        prefs.edit().putInt("autoWheelbase",v.wheelbase).putInt("autoWheelDia",v.wheelDia)
+            .putInt("autoFwdSpeed",v.fwdSpeed).putInt("autoStrafeSpeed",v.strafeSpeed)
+            .putInt("autoFwdTrim",v.fwdTrim).putInt("autoStrafeTrim",v.strafeTrim).apply()
     }
     private fun secret():SecretKey {
         val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

@@ -1,7 +1,7 @@
 # Kumori Remote 与 STM32 主机模型互测
 
 在 STM32 工程根目录执行 `python "Scripts/Agent Scripts/android/run.py"`。需要 JDK 21、已构建的
-`build/host/ultimate.exe`、相邻的 Android.KumoriRemote Debug 编译产物和 Gradle 缓存里的
+`Scripts/Agent Scripts/build/ultimate.exe`、相邻的 Android.KumoriRemote Debug 编译产物和 Gradle 缓存里的
 Kotlin 标准库。路径可用 `--model`、`--app`、`--classes`、`--stdlib` 和 `--java` 指定。
 脚本只读取 Android 工程，直接调用其 Pilot、Wire、Profile 与 Controls 类。
 测试密钥仅用于本机子进程，收发通过标准输入输出，不访问设备。

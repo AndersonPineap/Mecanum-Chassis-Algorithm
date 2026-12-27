@@ -5,13 +5,13 @@ from pathlib import Path
 import subprocess
 
 here = Path(__file__).resolve().parent
-stm32 = here.parents[3]
+stm32 = here.parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--app", type=Path, default=stm32.parents[2] / "Android.KumoriRemote")
 parser.add_argument("--classes", type=Path, help="compiled Android Kotlin classes directory")
 parser.add_argument("--stdlib", type=Path, help="kotlin-stdlib JAR")
 parser.add_argument("--java", default="java")
-parser.add_argument("--model", type=Path, default=stm32 / "build/host" / ("ultimate.exe" if os.name == "nt" else "ultimate"))
+parser.add_argument("--model", type=Path, default=here.parent / "build" / ("ultimate.exe" if os.name == "nt" else "ultimate"))
 args = parser.parse_args()
 
 build = args.app / "app/build"

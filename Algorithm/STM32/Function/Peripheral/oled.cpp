@@ -35,7 +35,13 @@ void compose(const Controller& c,unsigned page) {
     std::snprintf(buf,sizeof buf,"DriverBoard RAC HSI %u",page+1);
     row(0,buf);
     if(page==0) {
-        row(1,c.faults?"FAULT":c.busy()?"TEST":c.spinActive?"SPIN":c.unlocked?"UNLOCKED":"LOCKED");
+        if(c.route.plan.id) {
+            constexpr const char* labels[]={"","FORWARD","COAST","RIGHT","SETTLE","DONE","ABORT"};
+            std::snprintf(buf,sizeof buf,"%s %u MM",labels[unsigned(c.route.phase)],unsigned(c.route.progress()));
+            row(1,buf);
+        } else {
+            row(1,c.faults?"FAULT":c.busy()?"TEST":c.spinActive?"SPIN":c.unlocked?"UNLOCKED":"LOCKED");
+        }
         row(2,c.owner==1?"OWNER WIFI":c.owner==2?"OWNER HC05":"OWNER NONE");
         std::snprintf(buf,sizeof buf,"STBY %u  HC05 %s",unsigned(stby()),bluetooth()?"UP":"DOWN");
         row(3,buf);

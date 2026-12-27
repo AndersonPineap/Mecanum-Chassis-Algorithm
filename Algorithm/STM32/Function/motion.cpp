@@ -93,6 +93,12 @@ void Motion::command(int forward,int right,int yaw,int translationLimit,int rota
     if(w || (!f && !r) || useLqr!=lqr) resetHeading();
     useLqr=lqr;
 }
+void Motion::holdRouteHeading(float degrees,const Tuning& t) {
+    // The route integrates yaw through the stop between legs. Keep its original reference.
+    headingErrorDeg=std::clamp(degrees,-t.maxHeadingErrorDeg,t.maxHeadingErrorDeg);
+    settled=t.settleMs;
+    held=0;
+}
 void Motion::setSpin(bool on) {
     if(on==spinActive) return;
     stop();

@@ -230,20 +230,20 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
     }
     private fun auto() {
         val c=app.storage.auto()
-        label("自动段按场地固定坐标计算：A 框 x=2500~2600、y=100~300 mm，B 框 x=3400~3500、y=800~1000 mm。A 起点左前轮在 A 框右上角、车头朝右；B 起点右前轮在 B 框左上角、车头朝左。")
+        label("A 出发时左前轮对准 A 框右上角，车头朝右。B 出发时右前轮对准 B 框左上角，车头朝左。每次发车前手动摆正。")
+        label("前进 ${c.forwardMm} mm → 停稳 → 车身右移 700 mm。速度受底盘平移上限 ${app.profile.caps.last()}% 限制。")
         val a=row()
         val wb=field(a,"轴距 mm · 100–600",c.wheelbase)
-        val tr=field(a,"轮距 mm · 100–600",c.track)
         val dia=field(a,"轮径 mm · 20–200",c.wheelDia)
         val b=row()
         val fwd=field(b,"前进速度 % · 5–100",c.fwdSpeed)
-        val turn=field(b,"旋转速度 % · 5–${app.profile.turns.last()}",c.turnSpeed.coerceAtMost(app.profile.turns.last()))
-        val trim=field(b,"旋转时间修正 % · 50–200",c.turnTrim)
-        val plan=AutoPlan.build(0,c,app.profile.turns.last())
-        label("当前估算：右行 %.2f s → 右转 %.2f s → 下行 %.2f s → 右转 %.2f s（总约 %.1f s）".format(
-            plan[0].ms/1000.0,plan[2].ms/1000.0,plan[4].ms/1000.0,plan[6].ms/1000.0,plan.sumOf{it.ms}/1000.0))
+        val strafe=field(b,"右移速度 % · 5–100",c.strafeSpeed)
+        val trim=row()
+        val fwdTrim=field(trim,"前进里程修正 % · 50–200",c.fwdTrim)
+        val strafeTrim=field(trim,"右移里程修正 % · 50–200",c.strafeTrim)
+        label("修正初值 100%。走短了调大，走远了调小。新修正值 ≈ 原值 × 目标距离 ÷ 实测距离。")
         button("保存自动段参数",color=mint) {
-            val next=AutoConfig(wb.num(),tr.num(),dia.num(),fwd.num(),turn.num(),trim.num()).validate()
+            val next=AutoConfig(wb.num(),dia.num(),fwd.num(),strafe.num(),fwdTrim.num(),strafeTrim.num())
             app.storage.saveAuto(next)
             page(4)
             app.toast("已保存自动段参数")

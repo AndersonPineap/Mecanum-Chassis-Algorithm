@@ -34,6 +34,7 @@ void Controller::stop() {
     Motion::stop();
     unlocked=false;
     autoWarn=false;
+    route={};
     step={};
     restartStep=0;
     channel=value=0;
@@ -41,10 +42,15 @@ void Controller::stop() {
     servos.neutral(cfg);
 }
 void Controller::pauseMotion(uint32_t now,bool keepUnlocked) {
-    const bool retain=keepUnlocked && unlocked;
+    // One rejected encoder sample pauses drive. Preserve the route until a fresh
+    // valid INPUT resumes it. A rejected command, STOP or expired lease cancels it.
+    const bool resumeRoute=keepUnlocked && unlocked && badSamples && route.active();
+    const bool retain=keepUnlocked && unlocked && (!route.plan.id || resumeRoute);
+    const auto interruptedRoute=route;
     const auto interruptedStep=step.id()?step.id():restartStep;
     testBlocked=testBlocked || busy();
     stop();
+    if(resumeRoute) route=interruptedRoute;
     restartStep=interruptedStep;
     unlocked=retain;
     outputPaused=true;
@@ -105,12 +111,47 @@ void Controller::measure(const Wheels& inc,uint32_t dt,uint32_t now) {
         return;
     }
     badSamples=0;
+    if(route.active() && !outputPaused) {
+        route.advance(inc,tuning,imu.rate(),dt,now,stopped());
+        if(route.command==0) {
+            Motion::stop();
+        } else {
+            const bool right=route.lateral();
+            command(right?0:route.command,right?route.command:0,0,cfg[12],cfg[13],cfg[1]&8);
+            holdRouteHeading(route.heading,tuning);
+        }
+    }
     lastSampleOk=now;
     sampleOk=true;
     if(!lockedStill() || !imu.ready(now)) lastUnsafe=now;
 }
 
+Result Controller::routeInput(const Payload& p,uint32_t now) {
+    // INPUT flag 4 reserves the frame for a complete forward/right run.
+    const AutoRoute::Plan request{p[8],p[0],p[1],word(p,9),p[12],p[13],p[14]};
+    if((p[11]&~6u) || p[2] || p[3] || p[4] || p[5]!=hold || word(p,6) || p[15] ||
+       !request.id || request.forwardSpeed<5 || request.forwardSpeed>cfg[12] ||
+       request.rightSpeed<5 || request.rightSpeed>cfg[12] ||
+       request.forwardMm<900 || request.forwardMm>1400 ||
+       request.diameterMm<20 || request.diameterMm>200 ||
+       request.forwardTrim<50 || request.forwardTrim>200 ||
+       request.rightTrim<50 || request.rightTrim>200) return Range;
+    autoWarn=p[11]&2;
+    // Repeated INPUTs renew the lease, including while a completion ACK is in flight.
+    if(route.plan.id) return route.plan.id==request.id ? Ok : Denied;
+    if(!stopped() || spinActive || step.id()) return Denied;
+    Motion::stop();
+    servos.neutral(cfg);
+    holdingGrip=true;
+    route.start(request,now);
+    return Ok;
+}
 Result Controller::input(const Payload& p,uint32_t now) {
+    if(p[11]&4) return routeInput(p,now);
+    if(route.plan.id) {
+        Motion::stop();
+        route={};
+    }
     const int f=signedByte(p[0]), r=signedByte(p[1]), y=signedByte(p[2]);
     const int a=signedByte(p[3]), b=signedByte(p[4]);
     const int limit=cfg[12]+1;
@@ -297,6 +338,11 @@ void Controller::status(Packet& ack,uint32_t now) const {
     p[9]=owner;
     put(p,10,step.id(),2);
     p[12]=step.input[8];
+    if(route.plan.id) {
+        // A combo has index 0..23. Nonzero top three bits identify route feedback.
+        p[10]=route.plan.id;
+        put(p,11,(unsigned(route.phase)<<13)|route.progress(),2);
+    }
     p[14]=1; // single Ultimate competition mode, kept for APP protocol compatibility
     p[15]=configured?cfg[0]:0;
 }

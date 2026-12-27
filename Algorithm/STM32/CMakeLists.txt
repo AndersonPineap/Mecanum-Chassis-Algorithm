@@ -22,7 +22,7 @@ add_custom_target(vehicle_key
     BYPRODUCTS "${key_header}" VERBATIM)
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 add_executable(DriverBoard
-    Function/app.cpp Function/platform.cpp Function/motion.cpp
+    Function/app.cpp Function/platform.cpp Function/motion.cpp Function/route.cpp
     Function/Security/control.cpp Function/Security/session.cpp
     Function/Security/output.cpp Function/Security/watch.cpp Function/Security/commit.cpp Function/Security/power_state.cpp
     Function/Telecommunication/serial_port.cpp Function/Telecommunication/link.cpp

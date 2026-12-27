@@ -8,5 +8,10 @@ namespace DriverBoard {
 constexpr int vehicleGyroSign=-1;
 constexpr ServoLimits vehicleServoLimits{};
 constexpr bool vehicleApproved=true;
-inline Tuning vehicleTuning() { return syntheticTuning(); }
+inline Tuning vehicleTuning() {
+    auto t=syntheticTuning();
+    t.singlePhaseLB=true;
+    t.counts[2]=443;
+    return t;
+}
 }

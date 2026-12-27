@@ -30,6 +30,8 @@ final class Loopback implements AutoCloseable {
             sent = frame;
             return Unit.INSTANCE;
         });
+        // This harness issues BEGIN and UNLOCK itself.
+        pilot.setAuto(false);
         car = new ProcessBuilder(model, "loopback").redirectError(ProcessBuilder.Redirect.INHERIT).start();
         input = new PrintWriter(car.getOutputStream(), true);
         output = car.inputReader();
@@ -145,6 +147,7 @@ final class Loopback implements AutoCloseable {
             Status s = exchange(INPUT);
             check(s.getArmed() && s.getMine(), "lost lease");
         }
+        if (!bt || rtt==110) runRoute();
         Status stopped = exchange(STOP);
         check(!stopped.getArmed() && stopped.getRemaining() > 0, "STOP");
         for (int i = 0; !pilot.getReady() && i < 4; ++i) exchange(POLL);
@@ -211,6 +214,28 @@ final class Loopback implements AutoCloseable {
         check(!ack(STOP).getArmed() && !ack(POLL).getArmed() && !pilot.getDriving(),
               "STOP failed to cancel the pending UNLOCK");
         System.out.println("PASS BT STOP cancels pending UNLOCK");
+    }
+    void runRoute() throws IOException {
+        Controls controls=pilot.getInput();
+        controls.setRoute(new AutoRun(211,new AutoConfig(),100));
+        if (bt) exchange(INPUT);
+        boolean forward=false, right=false;
+        for (int i=0; i<3000; ++i) {
+            Status s=exchange(INPUT);
+            check(s.getRouteId()==211 && !s.getSpin(), "route id or spin");
+            if(s.getRoutePhase()==RoutePhase.Forward && s.getRouteMm()>500) forward=true;
+            if(s.getRoutePhase()==RoutePhase.Right && s.getRouteMm()>350) right=true;
+            if(s.getRoutePhase()==RoutePhase.Done) {
+                check(forward && right && s.getStill() && Math.abs(s.getRouteMm()-700)<=6, "route finish");
+                controls.reset();
+                if(bt) exchange(INPUT);
+                check(exchange(INPUT).getRouteId()==0, "route release");
+                System.out.println("PASS route forward/right, port="+pilot.getSource());
+                return;
+            }
+            check(s.getRoutePhase()!=RoutePhase.Aborted, "route aborted");
+        }
+        throw new AssertionError("route timeout");
     }
     public static void main(String[] args) throws IOException {
         try (var wifi = new Loopback(args[0], 1, 10)) { wifi.run(); }

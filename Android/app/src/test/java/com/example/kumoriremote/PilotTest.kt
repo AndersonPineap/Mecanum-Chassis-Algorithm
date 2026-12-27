@@ -21,6 +21,23 @@ class PilotTest {
         for(i in b.indices) assertNull(w.read(b.clone().apply { this[i]=(u(i) xor 1).toByte() }))
         assertNull(Wire(ByteArray(16)).read(b))
     }
+    @Test fun routePackets() {
+        val run=AutoRun(211,AutoConfig(strafeSpeed=40,strafeTrim=115),35)
+        val ctl=Controls().apply { spinMode=true; yaw=50; route=run; warn=true }
+        assertEquals("1e23000000ff0000d3de030650647300",ctl.drive().hex())
+        ctl.reset()
+        assertNull(ctl.route)
+        assertEquals("0000000000ff00000000000000000000",ctl.drive().hex())
+        val ack=ByteArray(46)
+        ack[30]=211.toByte()
+        ack.put(31,(3 shl 13) or 612,2)
+        val status=Status(ack)
+        assertEquals(RoutePhase.Right,status.routePhase)
+        assertEquals(612,status.routeMm)
+        assertEquals(211,status.routeId)
+        ack[32]=23
+        assertEquals(RoutePhase.Idle,Status(ack).routePhase)
+    }
     @Test fun cancel() {
         val c=Controls().apply{f=31; play(Profile().combos.first()); manual()}
         assertEquals(31,c.f); assertNull(c.combo); assertEquals(HOLD,c.grip)

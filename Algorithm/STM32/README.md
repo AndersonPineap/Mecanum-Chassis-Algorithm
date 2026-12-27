@@ -220,12 +220,12 @@ Copy-Item build\Ultimate\DriverBoard.hex ..\固件\HEX\Ultimate.hex -Force
 本机 MinGW 构建示例（`C:\Program Files\mingw64\bin` 可替换为自己的路径）：
 
 ```powershell
-cmake -S "Scripts/Agent Scripts" -B build/host -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ `
+cmake -S "Scripts/Agent Scripts" -B "Scripts/Agent Scripts/build" -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ `
   -DCMAKE_C_FLAGS=-BC:/PROGRA~1/mingw64/bin/ `
   -DCMAKE_CXX_FLAGS=-BC:/PROGRA~1/mingw64/bin/ `
   -DCMAKE_EXE_LINKER_FLAGS=-static
-cmake --build build/host
-ctest --test-dir build/host --output-on-failure
+cmake --build "Scripts/Agent Scripts/build"
+ctest --test-dir "Scripts/Agent Scripts/build" --output-on-failure
 ```
 
 当前 57 项主机测试全部通过，覆盖协议编解码、运动分配与航向控制、状态机权限、IMU 总线与 OLED、板级启动、制动/故障保护以及 Android 协议互测模型。固件只保留 Ultimate 单一比赛版本，`cmake --preset Ultimate` 可完成构建和镜像审计。

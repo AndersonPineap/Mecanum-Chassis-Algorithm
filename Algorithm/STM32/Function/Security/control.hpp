@@ -1,5 +1,6 @@
 #pragma once
 #include "motion.hpp"
+#include "route.hpp"
 #include "servo.hpp"
 #include "imu.hpp"
 #include "wire.hpp"
@@ -42,6 +43,7 @@ struct Controller : Motion {
     bool outputPaused=false;
     bool configured=false, unlocked=false, race=false;
     bool autoWarn=false;
+    AutoRoute route{};
     uint32_t raceAt=0, trialAt=0;
     uint8_t channel=0, value=0;
     uint16_t highWater=0;
@@ -78,6 +80,7 @@ private:
     bool sampleOk=false;
     Result apply(const Packet& p,uint32_t now);
     Result input(const Payload& p,uint32_t now);
+    Result routeInput(const Payload& p,uint32_t now);
     Result test(const Payload& p,bool wheel,uint32_t now);
 };
 } // namespace DriverBoard

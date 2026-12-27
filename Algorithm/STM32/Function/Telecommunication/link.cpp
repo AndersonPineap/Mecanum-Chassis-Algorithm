@@ -108,6 +108,12 @@ void report(const Controller& c) {
     if(n>0 && unsigned(n)<sizeof line) send(2,reinterpret_cast<const uint8_t*>(line),n);
     const int len=lb::line(line,sizeof line,now,c);
     if(len>0 && unsigned(len)<sizeof line) send(2,reinterpret_cast<const uint8_t*>(line),len);
+    if(c.route.plan.id) {
+        const int size=std::snprintf(line,sizeof line,"ROUTE,%lu,%u,%u,%u,%d\n",
+            (unsigned long)now,unsigned(c.route.plan.id),unsigned(c.route.phase),
+            unsigned(c.route.progress()),int(c.route.heading*100));
+        if(size>0 && unsigned(size)<sizeof line) send(2,reinterpret_cast<const uint8_t*>(line),size);
+    }
     static uint32_t diagAt;
     if(now-diagAt>=500) {
         diagAt=now;

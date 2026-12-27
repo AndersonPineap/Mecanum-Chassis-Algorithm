@@ -61,6 +61,7 @@ struct Motion {
     float spinAngleDeg=0, spinIntegral=0;
     void stop();
     void command(int forward,int right,int yaw,int translationLimit,int rotationLimit,bool lqr);
+    void holdRouteHeading(float degrees,const Tuning& tuning);
     void setSpin(bool on);
     void commandSpin(int forward,int translationLimit);
     void jog(unsigned wheel); // one-based, positive direction only
