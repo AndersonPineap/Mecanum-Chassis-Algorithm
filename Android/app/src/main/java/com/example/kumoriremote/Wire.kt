@@ -121,6 +121,7 @@ data class Profile(
 class Controls {
     var f=0; var r=0; var yaw=0; var lift=0; var spin=0; var grip=HOLD
     var spinMode=false
+    var warn=false
     var combo:Combo?=null
     var id=0; var index=0
     var trial=0; var value=0
@@ -128,7 +129,7 @@ class Controls {
         manual(); combo=c; id=id%65535+1; index=0
     }
     fun manual() { combo=null; lift=0; spin=0; grip=HOLD }
-    fun reset() { manual(); spinMode=false; f=0; r=0; yaw=0; trial=0; value=0 }
+    fun reset() { manual(); spinMode=false; warn=false; f=0; r=0; yaw=0; trial=0; value=0 }
     fun advance(s:Status) {
         val c=combo?:return
         if(s.action==id && s.index==index && s.finished) {
@@ -140,6 +141,7 @@ class Controls {
         listOf(f,r,yaw,s?.lift?:lift,s?.spin?:spin,s?.grip?:grip).forEachIndexed{i,v->b[i]=v.toByte()}
         if(s!=null) { b.put(6,id,2); b[8]=index.toByte(); b.put(9,s.ms,2) }
         if(spinMode) b[11]=1
+        if(warn) b[11]=(b[11].toInt() or 2).toByte()
     }
 }
 fun newSession():Int=SecureRandom().nextInt().let{if(it==0) 1 else it}

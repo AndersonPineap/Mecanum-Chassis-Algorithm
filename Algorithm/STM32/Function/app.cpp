@@ -22,21 +22,23 @@ extern "C" void DriverBoard_Init() {
         chassis.trip(Reset,ms);
     startEncoders();
     sampled=ms;
-    startSerial(chassis);
+    startSerial(chassis); 
 }
 extern "C" void DriverBoard_Poll() {
     {
         Guard lock;
         reconcile(chassis);
     }
-    pollImu(chassis);
+    pollImu(chassis); //轮询IMU
     chassis.tick(ms);
-    measure();
+    measure(); //读取轮子编码器增量并计算
     button();
     refill();
+
     if(debugging() && chassis.outputsApproved) chassis.trip(Init,ms);
     // Cut unhealthy outputs before servicing new commands. Commit also rechecks deadlines.
     if(chassis.faults || chassis.outputPaused) commit(chassis);
+
     receive(chassis);
     commit(chassis);
     panel(chassis,page);

@@ -33,6 +33,7 @@ void Controller::stop() {
     if(leased()) still=0;
     Motion::stop();
     unlocked=false;
+    autoWarn=false;
     step={};
     restartStep=0;
     channel=value=0;
@@ -114,11 +115,12 @@ Result Controller::input(const Payload& p,uint32_t now) {
     const int a=signedByte(p[3]), b=signedByte(p[4]);
     const int limit=cfg[12]+1;
     const bool spin=p[11]&1;
-    if((p[11]&~1u) || !zero(p,12) || std::abs(f)>100 || std::abs(r)>100 || f*f+r*r>limit*limit ||
+    if((p[11]&~3u) || !zero(p,12) || std::abs(f)>100 || std::abs(r)>100 || f*f+r*r>limit*limit ||
        std::abs(y)>cfg[13] || std::abs(a)>100 || std::abs(b)>100 ||
        (p[5]!=hold && (p[5]<cfg[8] || p[5]>cfg[9]))) return Range;
     const auto id=word(p,6), duration=word(p,9);
     const unsigned index=p[8];
+    autoWarn=p[11]&2;
     if(spin) {
         if(id || index || duration) return BadStep;
         if(!spinActive) {

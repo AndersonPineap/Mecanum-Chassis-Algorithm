@@ -43,9 +43,11 @@ class Deck(val app:MainActivity):View(app) {
     }
     fun refresh() {
         if(!live && fingers.values.any{it.key in motion}) cancelAll()
-        val turn=fingers.values.firstOrNull{it.valid && it.key in setOf("left","right")}
-        if(live && turn!=null) controls?.yaw=turnSpeed(turn)
-        if(live && controls?.spinMode!=true && app.gripContinuous) stepGrip()
+        if(app.auto==AutoState.Off) {
+            val turn=fingers.values.firstOrNull{it.valid && it.key in setOf("left","right")}
+            if(live && turn!=null) controls?.yaw=turnSpeed(turn)
+            if(live && controls?.spinMode!=true && app.gripContinuous) stepGrip()
+        }
         invalidate()
     }
     private fun stepGrip() {
@@ -121,13 +123,19 @@ class Deck(val app:MainActivity):View(app) {
         label("KUMORI",58f,28f,20f,mint)
         key("wifi",115,6,73,46,"Wi-Fi",true,if(!app.bt)line else panel,if(!app.bt)mint else sub)
         key("bt",194,6,75,46,"HC-05",true,if(app.bt)line else panel,if(app.bt)mint else sub)
-        label(message,367f,22f,16f,if(active)mint else gold,172f)
-        label(if(s==null)"PCB3   /   V2" else "${p.rtt} ms   ·   "+if(profile.lqr)"LQR" else "PD",367f,42f,12f,sub)
-        label(if(t==null)"--:--" else "%02d:%02d".format(t/60,t%60),509f,29f,25f)
-        key("gyro",558,6,102,46,"小陀螺",active,if(spin)red else panel,if(spin)Color.WHITE else gold,15f)
-        key("settings",668,6,68,46,"设置",true)
-        key("stop",743,5,149,49,"停止",true,red,Color.WHITE,19f)
+        label(message,350f,22f,16f,if(active)mint else gold,150f)
+        label(if(s==null)"PCB3   /   V2" else "${p.rtt} ms   ·   "+if(profile.lqr)"LQR" else "PD",350f,42f,12f,sub,150f)
+        label(if(t==null)"--:--" else "%02d:%02d".format(t/60,t%60),468f,29f,24f)
+        key("gyro",500,6,90,46,"小陀螺",active,if(spin)red else panel,if(spin)Color.WHITE else gold,14f)
+        val autoOn=app.auto!=AutoState.Off
+        key("auto",596,6,96,46,"自动模式",active||autoOn,if(autoOn)mint else panel,if(autoOn)base else gold,14f)
+        key("settings",698,6,62,46,"设置",true)
+        key("stop",766,5,126,49,"停止",true,red,Color.WHITE,19f)
         box(separator,line)
+        if(autoOn) {
+            drawAutoPanel()
+            return@with
+        }
         if(spin) {
             label("小陀螺  ·  前后",148f,82f,16f,red)
             key("fwd",10,96,276,118,"▲  前进",active,line,mint,26f)
@@ -189,6 +197,47 @@ class Deck(val app:MainActivity):View(app) {
         if(!spin) {
             key("left",10,321,135,67,"↶   左转",active,line,mint,19f)
             key("right",151,321,135,67,"右转   ↷",active,line,mint,19f)
+        }
+    }
+    private fun Canvas.drawAutoPanel() {
+        val state=app.auto
+        val seg=app.autoSeg
+        val on=live
+        box(RectF(10f,73f,890f,389f),panel,18f)
+        label("自动模式",450f,102f,22f,mint)
+        val lines=when(state) {
+            AutoState.WaitCal -> listOf("请将小车摆放到 A 或 B 框起点","摆好后按“已校准”")
+            AutoState.Choose -> listOf("已校准 · 请选择要执行的自动段","A → B  或  B → A")
+            AutoState.Running -> listOf("正在执行  "+if(seg==0) "A → B" else "B → A","")
+            AutoState.ResetWait -> listOf("已停止 · 请重新摆放小车",
+                "摆好后按“已校准”继续 "+(if(seg==0) "A → B" else "B → A"))
+            AutoState.Done -> listOf((if(seg==0) "A → B" else "B → A")+"  完成","按“已校准”可重新选择自动段")
+            else -> emptyList()
+        }
+        lines.forEachIndexed { i,v-> if(v.isNotEmpty()) label(v,330f,150f+i*26f,16f,ink,560f) }
+        if(state==AutoState.Running) {
+            val ph=app.autoPhases.getOrNull(app.autoIndex)
+            val remain=ph?.let{((it.ms-(now()-app.autoPhaseStart)).coerceAtLeast(0))/1000.0}?:0.0
+            val txt=ph?.let{"${it.label}   %.1fs".format(remain)}?:""
+            label(txt,330f,207f,19f,gold,560f)
+            key("autoreset",40,250,540,110,"自动段复位",true,red,Color.WHITE,24f)
+        } else {
+            if(!on) label("等待连接/解锁…",330f,210f,15f,gold,560f)
+            when(state) {
+                AutoState.WaitCal, AutoState.ResetWait, AutoState.Done ->
+                    key("autocal",40,250,540,110,"已校准",on,mint,base,24f)
+                AutoState.Choose -> {
+                    key("autoAB",40,250,255,110,"A → B",on,mint,base,24f)
+                    key("autoBA",320,250,255,110,"B → A",on,mint,base,24f)
+                }
+                else -> {}
+            }
+            key("autoreset",620,300,260,76,"自动段复位",true,red,Color.WHITE,18f)
+        }
+        if(state==AutoState.WaitCal || state==AutoState.Choose || state==AutoState.Running) {
+            val pl=AutoPlan.build(0,app.storage.auto(),profile.turns.last())
+            label("右行 %.2fs   右转 %.2fs   下行 %.2fs   右转 %.2fs".format(
+                pl[0].ms/1000.0,pl[2].ms/1000.0,pl[4].ms/1000.0,pl[6].ms/1000.0),330f,378f,12f,sub,560f)
         }
     }
     private val motion=setOf("drive","fwd","back","left","right","up","down","spinL","spinR","open","shut","minus","plus","play")
@@ -286,6 +335,11 @@ class Deck(val app:MainActivity):View(app) {
                                 app.pump()
                             }
                         }
+                        "auto" -> app.toggleAuto()
+                        "autocal" -> app.autoCalibrate()
+                        "autoAB" -> app.autoStart(0)
+                        "autoBA" -> app.autoStart(1)
+                        "autoreset" -> app.autoReset()
                         "connect" -> app.connectButton()
                         "prev","next" -> choice=(choice+profile.combos.size+if(t.key=="prev")-1 else 1)%profile.combos.size.coerceAtLeast(1)
                         "g0","g1","g2" -> {

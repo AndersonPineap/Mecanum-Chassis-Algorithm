@@ -132,7 +132,7 @@ namespace DriverBoard {
 void panel(const Controller& c,unsigned page) {
     static uint32_t ledAt;
     const uint32_t now=ms;
-    indicators.update(now,c.spinActive);
+    indicators.update(now,c.spinActive,c.autoWarn);
     GPIOB->BSRR=indicators.beeping ? BEEP_Pin : uint32_t(BEEP_Pin)<<16;
     if(panel_impl::bus.active==panel_impl::Job::Idle && now-ledAt>=25 && TIM7->CNT<900) {
         ledAt=now;

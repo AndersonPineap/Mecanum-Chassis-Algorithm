@@ -11,7 +11,7 @@ import android.widget.*
 @SuppressLint("ClickableViewAccessibility","SetTextI18n")
 class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Material_NoActionBar) {
     private fun dp(v:Int)=(v*context.resources.displayMetrics.density).toInt()
-    private val tabs=listOf("车辆连接","底盘","舵机校准","组合动作","试动","备份")
+    private val tabs=listOf("车辆连接","底盘","舵机校准","组合动作","自动段","试动","备份")
     private val content=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
     private val scroll=ScrollView(context)
     private val state=TextView(context)
@@ -120,8 +120,9 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
                 }
                 if(p.combos.size<12) button("＋ 新建动作"){editor(-1,Combo("",listOf(Step())))}
             }
-            4 -> tests()
-            5 -> {
+            4 -> auto()
+            5 -> tests()
+            6 -> {
                 label("备份包含舵机、档位、曲线、航向模式和动作。连接密码、认证密钥和比赛许可不会导出。")
                 button("导出 JSON"){dismiss(); app.file(true)}
                 button("从 JSON 恢复"){dismiss(); app.file(false)}
@@ -225,6 +226,27 @@ class Settings(private val app:MainActivity):Dialog(app,android.R.style.Theme_Ma
                 }
             }
             true
+        }
+    }
+    private fun auto() {
+        val c=app.storage.auto()
+        label("自动段按场地固定坐标计算：A 框 x=2500~2600、y=100~300 mm，B 框 x=3400~3500、y=800~1000 mm。A 起点左前轮在 A 框右上角、车头朝右；B 起点右前轮在 B 框左上角、车头朝左。")
+        val a=row()
+        val wb=field(a,"轴距 mm · 100–600",c.wheelbase)
+        val tr=field(a,"轮距 mm · 100–600",c.track)
+        val dia=field(a,"轮径 mm · 20–200",c.wheelDia)
+        val b=row()
+        val fwd=field(b,"前进速度 % · 5–100",c.fwdSpeed)
+        val turn=field(b,"旋转速度 % · 5–${app.profile.turns.last()}",c.turnSpeed.coerceAtMost(app.profile.turns.last()))
+        val trim=field(b,"旋转时间修正 % · 50–200",c.turnTrim)
+        val plan=AutoPlan.build(0,c,app.profile.turns.last())
+        label("当前估算：右行 %.2f s → 右转 %.2f s → 下行 %.2f s → 右转 %.2f s（总约 %.1f s）".format(
+            plan[0].ms/1000.0,plan[2].ms/1000.0,plan[4].ms/1000.0,plan[6].ms/1000.0,plan.sumOf{it.ms}/1000.0))
+        button("保存自动段参数",color=mint) {
+            val next=AutoConfig(wb.num(),tr.num(),dia.num(),fwd.num(),turn.num(),trim.num()).validate()
+            app.storage.saveAuto(next)
+            page(4)
+            app.toast("已保存自动段参数")
         }
     }
     private fun tests() {

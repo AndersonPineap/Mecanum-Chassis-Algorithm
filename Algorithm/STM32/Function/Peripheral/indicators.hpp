@@ -23,19 +23,19 @@ struct Indicators {
         const uint32_t p=x/10;
         return (2+(28*p*p*(360-2*p)+864000)/1728000)<<16;
     }
-    void update(uint32_t now,bool spin=false) {
+    void update(uint32_t now,bool spin=false,bool warn=false) {
         if(!started) { started=playing=true; startAt=now; }
         const uint32_t age=now-startAt;
         if(age>=620) playing=false;
         if(spin) {
             if(!spinning) { spinning=true; spinAt=now; }
             const uint32_t elapsed=now-spinAt;
-            beeping=(playing && chime(age)) || elapsed<5000;
+            beeping=(playing && chime(age)) || elapsed<5000 || warn;
             // WS2812B is GRB: red is bits 15..8.
             grb=(elapsed%400<200)?0x0000ff00u:0u;
         } else {
             spinning=false;
-            beeping=playing && chime(age);
+            beeping=(playing && chime(age)) || warn;
             grb=breathe(age);
         }
     }

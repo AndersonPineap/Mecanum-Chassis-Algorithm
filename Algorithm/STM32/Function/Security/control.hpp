@@ -41,6 +41,7 @@ struct Controller : Motion {
     uint32_t ownerSid=0, lastOwner=0, stamp=0, lastMotionAt=0;
     bool outputPaused=false;
     bool configured=false, unlocked=false, race=false;
+    bool autoWarn=false;
     uint32_t raceAt=0, trialAt=0;
     uint8_t channel=0, value=0;
     uint16_t highWater=0;

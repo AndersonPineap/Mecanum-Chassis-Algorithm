@@ -17,6 +17,13 @@ class MainActivity:Activity() {
     var profile=Profile()
     var bt=false
     var gripContinuous=false
+    var auto=AutoState.Off
+    var autoSeg=-1
+    var autoPhases:List<AutoPhase> = emptyList()
+    var autoIndex=0
+    var autoPhaseStart=0L
+    private var autoApplied=-1
+    private var autoBeepUntil=0L
     var pilot:Pilot?=null
     var note="请配置车辆"
     private var radio:Radio?=null
@@ -148,6 +155,7 @@ class MainActivity:Activity() {
         override fun run() {
             if(!foreground) return
             val time=now()
+            autoTick(time)
             if(radio==null && configured() && time>=retry) connect()
             val p=pilot
             if(radio!=null && p==null && time-started>30000) lost("连接超时")
@@ -175,6 +183,75 @@ class MainActivity:Activity() {
             .setNegativeButton("取消",null).setPositiveButton("确认"){_,_->
                 if(pilot===old) old.command(op,now())
             }.show()
+    }
+    fun toggleAuto() {
+        if(auto!=AutoState.Off) { exitAuto(); return }
+        deck.cancelAll()
+        autoSeg=-1; autoPhases=emptyList(); autoIndex=0; autoApplied=-1
+        auto=AutoState.WaitCal
+        autoBeepUntil=now()+7000
+        pilot?.let { p -> p.input.reset(); if(p.driving || p.pending==UNLOCK) p.stop(now()) }
+        deck.invalidate()
+    }
+    fun exitAuto() {
+        deck.cancelAll()
+        auto=AutoState.Off; autoPhases=emptyList(); autoIndex=0; autoApplied=-1; autoSeg=-1
+        autoBeepUntil=0
+        pilot?.input?.reset()
+        if(pilot?.driving==true || pilot?.pending==UNLOCK) pilot?.stop(now())
+        deck.invalidate()
+    }
+    fun autoCalibrate() {
+        when(auto) {
+            AutoState.WaitCal, AutoState.Done -> { auto=AutoState.Choose; deck.cancelAll(); deck.invalidate() }
+            AutoState.ResetWait -> if(autoSeg>=0) autoStart(autoSeg) else { auto=AutoState.Choose; deck.invalidate() }
+            else -> {}
+        }
+    }
+    fun autoStart(seg:Int) {
+        val p=pilot ?: return
+        if(!p.driving) { toast("等待解锁后再开始"); return }
+        deck.cancelAll()
+        p.input.reset()
+        autoSeg=seg
+        autoPhases=AutoPlan.build(seg,storage.auto(),profile.turns.last())
+        autoIndex=0; autoApplied=-1; autoPhaseStart=now()
+        auto=AutoState.Running
+        autoTick(autoPhaseStart)
+        deck.invalidate()
+    }
+    fun autoReset() {
+        val had=autoSeg>=0
+        deck.cancelAll()
+        pilot?.input?.reset()
+        autoPhases=emptyList(); autoIndex=0; autoApplied=-1
+        auto=if(had) AutoState.ResetWait else AutoState.WaitCal
+        stop()
+        deck.invalidate()
+    }
+    private fun autoTick(time:Long) {
+        pilot?.input?.let { it.warn = auto!=AutoState.Off && time<autoBeepUntil }
+        if(auto!=AutoState.Running) return
+        val p=pilot
+        if(p==null || !p.driving || panel!=null || (p.status?.fault?:0)!=0) { autoReset(); return }
+        if(autoPhases.isEmpty()) { auto=AutoState.Done; return }
+        var elapsed=time-autoPhaseStart
+        while(autoIndex<autoPhases.size && elapsed>=autoPhases[autoIndex].ms) {
+            elapsed-=autoPhases[autoIndex].ms
+            autoPhaseStart+=autoPhases[autoIndex].ms
+            autoIndex++
+        }
+        if(autoIndex>=autoPhases.size) {
+            p.input.f=0; p.input.r=0; p.input.yaw=0
+            auto=AutoState.Done; autoApplied=-1
+            pump(); deck.invalidate(); return
+        }
+        if(autoApplied!=autoIndex) {
+            autoApplied=autoIndex
+            val ph=autoPhases[autoIndex]
+            p.input.f=ph.forward; p.input.r=0; p.input.yaw=ph.yaw
+            pump()
+        }
     }
     fun settings() {
         if(panel!=null) return
